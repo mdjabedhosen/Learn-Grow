@@ -29,8 +29,8 @@ const LiveClassSection = () => {
     {
       icon: Users,
       color: "text-blue-600 bg-blue-50 border-blue-100",
-      titleBn: "ছোট ব্যাচে ক্লাস (১:৪ অনুপাত)",
-      titleEn: "Small Batches (1:4 Ratio)",
+      titleBn: "ছোট ব্যাচে ক্লাস (সর্বোচ্চ ১৫ জন)",
+      titleEn: "Small Batches (Up to 15 Students)",
       descBn: "শিক্ষক প্রতিটি শিক্ষার্থীর অগ্রগতির ওপর ব্যক্তিগতভাবে নজর রাখেন। কেউ পিছিয়ে পড়ে না।",
       descEn: "Instructors pay individual attention to every student's learning pace so no child is left behind.",
     },

@@ -1,14 +1,17 @@
 import React from "react";
 import { Metadata } from "next";
+import dynamic from "next/dynamic";
 
 import ModernBanner from "@/components/ModernBanner";
 import CoursesSection from "@/components/CoursesSection";
 import PlatformFeaturesSection from "@/components/PlatformFeaturesSection";
-import LiveClassSection from "@/components/LiveClassSection";
-import PricingSection from "@/components/PricingSection";
-import WhyBestCourses from "@/components/WhyBestCourses";
-import WorkshopStorySection from "@/components/WorkshopStorySection";
-import Educators from "@/components/Educators";
+
+// Lazy-load heavy below-the-fold sections to shrink initial mobile JS bundle
+const LiveClassSection = dynamic(() => import("@/components/LiveClassSection"));
+const WorkshopStorySection = dynamic(() => import("@/components/WorkshopStorySection"));
+const PricingSection = dynamic(() => import("@/components/PricingSection"));
+const Educators = dynamic(() => import("@/components/Educators"));
+const WhyBestCourses = dynamic(() => import("@/components/WhyBestCourses"));
 
 export const metadata: Metadata = {
   title: "Learn & Grow - Robotics Courses & STEM Education Kits",

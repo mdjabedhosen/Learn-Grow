@@ -17,6 +17,9 @@ interface OrderDetails {
   studentEmail: string;
   planType: "single" | "quarterly" | "kit" | "premium";
   courseTitle?: string;
+  includeKit?: boolean;
+  kitOption?: "none" | "addon" | "bundle";
+  kitPrice?: number;
   price: number;
   transactionId: string;
   paymentMethod?: string;
@@ -92,8 +95,10 @@ const formatPrice = (amount: number) =>
 const getDeliverySection = (order: OrderDetails) => {
   // Show delivery address only for KIT orders
   if (
-    order.planType === "kit" ||
-    (order.planType === "quarterly" && order.deliveryAddress)
+    (order.planType === "kit" ||
+      (order.planType === "quarterly" && order.deliveryAddress) ||
+      (order.includeKit && order.deliveryAddress)) &&
+    order.deliveryAddress
   ) {
     return `
       <div style="margin: 20px 0;">
@@ -189,6 +194,16 @@ export const getOrderConfirmationEmail = (order: OrderDetails) => `
             <tr>
               <td style="padding: 8px 0; color: ${TEXT_LIGHT}; border-bottom: 1px solid #e5e7eb;">Course:</td>
               <td style="padding: 8px 0; color: ${TEXT_DARK}; font-weight: 600; border-bottom: 1px solid #e5e7eb; text-align: right;">${order.courseTitle}</td>
+            </tr>
+            `
+                : ""
+            }
+            ${
+              order.includeKit
+                ? `
+            <tr>
+              <td style="padding: 8px 0; color: ${TEXT_LIGHT}; border-bottom: 1px solid #e5e7eb;">Robotics Starter Kit:</td>
+              <td style="padding: 8px 0; color: #1d4ed8; font-weight: 700; border-bottom: 1px solid #e5e7eb; text-align: right;">${order.kitOption === "bundle" ? "Included (Course + Kit Bundle)" : `Added (+${formatPrice(order.kitPrice || 0)})`}</td>
             </tr>
             `
                 : ""
@@ -290,6 +305,16 @@ export const getAdminOrderApprovalEmail = (
             <tr>
               <td style="padding: 8px 0; color: ${TEXT_LIGHT}; border-bottom: 1px solid #e5e7eb;">Course:</td>
               <td style="padding: 8px 0; color: ${TEXT_DARK}; font-weight: 600; border-bottom: 1px solid #e5e7eb; text-align: right;">${order.courseTitle}</td>
+            </tr>
+            `
+                : ""
+            }
+            ${
+              order.includeKit
+                ? `
+            <tr>
+              <td style="padding: 8px 0; color: ${TEXT_LIGHT}; border-bottom: 1px solid #e5e7eb;">Robotics Starter Kit:</td>
+              <td style="padding: 8px 0; color: #1d4ed8; font-weight: 700; border-bottom: 1px solid #e5e7eb; text-align: right;">${order.kitOption === "bundle" ? "Included (Course + Kit Bundle)" : `Added (+${formatPrice(order.kitPrice || 0)})`}</td>
             </tr>
             `
                 : ""

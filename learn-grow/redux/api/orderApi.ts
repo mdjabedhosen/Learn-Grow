@@ -32,6 +32,9 @@ export interface Order {
      */
     courses?: Array<{ _id: string; title: string } | string>;
   };
+  includeKit?: boolean;
+  kitOption?: "none" | "addon" | "bundle";
+  kitPrice?: number;
   paymentMethodId: {
     _id: string;
     name: string;
@@ -54,6 +57,8 @@ export interface CreateOrderPayload {
   planType: "single" | "quarterly" | "kit" | "school" | "combo";
   courseId?: string;
   comboId?: string;
+  includeKit?: boolean;
+  kitOption?: "none" | "addon" | "bundle";
   paymentMethodId: string;
   transactionId: string;
   senderNumber: string;

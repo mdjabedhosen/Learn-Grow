@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Chip } from "@nextui-org/react";
 import { HiCheck, HiOutlineSparkles, HiOutlineShieldCheck, HiArrowRight } from "react-icons/hi2";
 import { useGetActiveCombosQuery } from "@/redux/api/comboApi";
+import { useGetFeaturedCoursesQuery, useGetPublishedCoursesQuery } from "@/redux/api/courseApi";
 import { useGetCommissionQuery } from "@/redux/api/settingsApi";
 import { pricingPlans } from "@/lib/platformData";
 import { formatLocalizedNumber } from "@/utils/bengaliNumerals";
@@ -43,9 +44,49 @@ const PricingSection: React.FC<{ headingLevel?: "h1" | "h2" }> = ({
   const pricing = pricingPlans[language];
   const { data: combosData } = useGetActiveCombosQuery({ page: 1, limit: 1 });
   const firstCombo = combosData?.data?.[0];
+  const { data: featuredCoursesData } = useGetFeaturedCoursesQuery();
+  const { data: publishedCoursesData } = useGetPublishedCoursesQuery({ page: 1, limit: 20 });
   const { data: settingsData } = useGetCommissionQuery();
   const kitPriceSetting = settingsData?.data?.kitPrice;
   const kitPriceEnv = process.env.NEXT_PUBLIC_KIT_PRICE;
+
+  // Derive live single-course minimum pricing directly from backend courses
+  const singleCoursePricing = (() => {
+    const publishedList = Array.isArray(publishedCoursesData?.data)
+      ? publishedCoursesData.data
+      : Array.isArray(publishedCoursesData)
+      ? publishedCoursesData
+      : [];
+    const featuredList = Array.isArray(featuredCoursesData?.data)
+      ? featuredCoursesData.data
+      : Array.isArray(featuredCoursesData)
+      ? featuredCoursesData
+      : [];
+    const rawCourses = publishedList.length > 0 ? publishedList : featuredList;
+    const activeCourses = rawCourses.filter(
+      (c: any) => c && c.isPublished !== false && c.isAdminApproved !== false
+    );
+
+    let best: ReturnType<typeof getCoursePricing> | null = null;
+    for (const course of activeCourses) {
+      const derived = getCoursePricing(course);
+      if (derived.effectivePrice > 0 && (!best || derived.effectivePrice < best.effectivePrice)) {
+        best = derived;
+      }
+    }
+
+    if (best) {
+      return best;
+    }
+
+    return {
+      originalPrice: 2999,
+      discountPrice: 1799,
+      effectivePrice: 1799,
+      discountPercent: 40,
+      hasDiscount: true,
+    };
+  })();
 
   const handleCtaClick = (planId: string, comboId?: string) => {
     switch (planId) {
@@ -101,12 +142,21 @@ const PricingSection: React.FC<{ headingLevel?: "h1" | "h2" }> = ({
         language === "en"
           ? "Ideal for starting with a specific programming or robotics track"
           : "নির্দিষ্ট কোডিং বা রোবটিক্স কোর্স দিয়ে শুরু করার জন্য সেরা",
-      originalPrice: null,
-      price: language === "en" ? "2,999" : "২,৯৯৯",
+      originalPrice: singleCoursePricing.hasDiscount
+        ? language === "en"
+          ? `BDT ${formatLocalizedNumber(singleCoursePricing.originalPrice, "en")}`
+          : `৳ ${formatLocalizedNumber(singleCoursePricing.originalPrice, "bn")}`
+        : null,
+      price: formatLocalizedNumber(singleCoursePricing.effectivePrice, language),
       currency: language === "en" ? "BDT" : "৳",
       period: language === "en" ? "starts from" : "থেকে শুরু",
-      priceNote: language === "en" ? "Individual course access" : "প্রতিটি কোর্সে আলাদা ভর্তি",
-      saveBadge: null,
+      priceNote: language === "en" ? "Live batch (up to 15 students)" : "প্রতি ব্যাচে সর্বোচ্চ ১৫ জন",
+      saveBadge:
+        singleCoursePricing.hasDiscount && singleCoursePricing.discountPercent > 0
+          ? language === "en"
+            ? `Save ${formatLocalizedNumber(singleCoursePricing.discountPercent, "en")}%`
+            : `${formatLocalizedNumber(singleCoursePricing.discountPercent, "bn")}% ছাড়`
+          : null,
       popular: false,
       features: [
         language === "en" ? "Full access to chosen live course" : "১টি সম্পূর্ণ লাইভ কোর্সে অ্যাক্সেস",

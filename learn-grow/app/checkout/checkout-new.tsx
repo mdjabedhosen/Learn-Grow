@@ -223,6 +223,7 @@ export default function CheckoutPage() {
   const courseId = searchParams?.get("courseId") || "";
   const planType = (searchParams?.get("plan") || "single") as "single" | "quarterly" | "kit" | "school" | "combo";
   const comboId = searchParams?.get("comboId") || "";
+  const initialKitParam = searchParams?.get("kit") || "";
   const [createOrder] = useCreateOrderMutation();
   const { data: settingsData } = useGetCommissionQuery();
 
@@ -230,7 +231,12 @@ export default function CheckoutPage() {
   const kitPriceEnv = process.env.NEXT_PUBLIC_KIT_PRICE ? Number(process.env.NEXT_PUBLIC_KIT_PRICE) : undefined;
   const resolvedKitPrice = !Number.isNaN(kitPriceSetting as number) && kitPriceSetting !== undefined
     ? kitPriceSetting
-    : (kitPriceEnv && !Number.isNaN(kitPriceEnv) ? kitPriceEnv : 4500);
+    : (kitPriceEnv && !Number.isNaN(kitPriceEnv) ? kitPriceEnv : 3999);
+
+  const [kitOption, setKitOption] = useState<"none" | "addon" | "bundle">(
+    initialKitParam === "bundle" ? "bundle" : initialKitParam === "addon" || initialKitParam === "true" ? "addon" : "none"
+  );
+  const [roboticsBundleTotal, setRoboticsBundleTotal] = useState<number>(5799);
 
   const [courseData, setCourseData] = useState<CourseData | null>(null);
   const [userData, setUserData] = useState<UserData | null>(null);
@@ -307,6 +313,14 @@ export default function CheckoutPage() {
     [courseData]
   );
 
+  const isRoboticsCourse = React.useMemo(() => {
+    if (planType !== "single") return false;
+    const text = `${courseData?.title || ""} ${courseId} ${courseData?.category?.name || ""}`;
+    return /robot|arduino/i.test(text);
+  }, [planType, courseData?.title, courseData?.category?.name, courseId]);
+
+  const includeRoboticsKit = isRoboticsCourse && kitOption !== "none";
+
   const planPrice = React.useMemo(() => {
     switch (planType) {
       case "single":
@@ -323,9 +337,18 @@ export default function CheckoutPage() {
     }
   }, [planType, coursePricing.effectivePrice, courseData, resolvedKitPrice]);
 
-  // Coupon discount applies on top of the discounted course price.
+  const kitAddonAmount = React.useMemo(() => {
+    if (!includeRoboticsKit) return 0;
+    if (kitOption === "bundle") {
+      return Math.max(0, roboticsBundleTotal - planPrice);
+    }
+    return resolvedKitPrice;
+  }, [includeRoboticsKit, kitOption, roboticsBundleTotal, planPrice, resolvedKitPrice]);
+
+  // Coupon discount applies strictly to the course fee (never discounting hardware kit).
   const couponDiscount = appliedCoupon?.discountAmount ?? 0;
-  const finalPrice = Math.max(0, planPrice - couponDiscount);
+  const discountedCourseFee = Math.max(0, planPrice - couponDiscount);
+  const finalPrice = discountedCourseFee + kitAddonAmount;
 
   const handleApplyCoupon = async () => {
     const code = couponCode.trim();
@@ -401,7 +424,27 @@ export default function CheckoutPage() {
           const courseResponse = await axios.get(
             `${API_CONFIG.BASE_URL}/course/get-course/${courseId}`
           );
-          setCourseData(courseResponse.data?.data || courseResponse.data);
+          const loadedCourse = courseResponse.data?.data || courseResponse.data;
+          setCourseData(loadedCourse);
+
+          // Sync live Course + Kit bundle price from active combos if this is Robotics
+          if (/robot|arduino/i.test(`${loadedCourse?.title || ""} ${courseId}`)) {
+            try {
+              const combosRes = await axios.get(`${API_CONFIG.BASE_URL}/combo/list?page=1&limit=5`);
+              const combosList = combosRes.data?.data || [];
+              const roboticsBundle = combosList.find((c: any) =>
+                c?.isActive !== false &&
+                ((Array.isArray(c?.courses) && c.courses.some((cc: any) => (cc?._id || cc) === loadedCourse?._id || /robot/i.test(cc?.title || ""))) ||
+                 /robot|রোবট/i.test(c?.name || ""))
+              );
+              if (roboticsBundle) {
+                const bPrice = Number(roboticsBundle.discountPrice ?? roboticsBundle.price);
+                if (bPrice > 0) setRoboticsBundleTotal(bPrice);
+              }
+            } catch {
+              // Fallback to 5799
+            }
+          }
         } else if (planType === "combo") {
           if (!comboId) {
             toast.error("Bundle is missing. Please reopen from the bundle page.");
@@ -530,10 +573,10 @@ export default function CheckoutPage() {
       return;
     }
 
-    // Validate delivery address for kit and quarterly plans
-    if ((planType === "kit" || planType === "quarterly") &&
+    // Validate delivery address for kit, quarterly, and course + robotics kit orders
+    if ((planType === "kit" || planType === "quarterly" || includeRoboticsKit) &&
         (!deliveryAddress.name || !deliveryAddress.phone || !deliveryAddress.fullAddress || !deliveryAddress.city)) {
-      toast.error("Please fill in delivery address");
+      toast.error(language === "bn" ? "অনুগ্রহ করে ডেলিভারি ঠিকানা পূরণ করুন" : "Please fill in delivery address");
       return;
     }
 
@@ -604,9 +647,13 @@ export default function CheckoutPage() {
         price: finalPrice,
       };
 
-      // Add courseId only for single course plan
+      // Add courseId & optional Robotics Starter Kit for single course plan
       if (planType === "single" && courseData) {
         orderPayload.courseId = courseData._id;
+        if (isRoboticsCourse) {
+          orderPayload.includeKit = includeRoboticsKit;
+          orderPayload.kitOption = kitOption;
+        }
       }
 
       // Add comboId for combo plan
@@ -641,8 +688,8 @@ export default function CheckoutPage() {
         orderPayload.couponCode = appliedCoupon.code;
       }
 
-      // Add delivery address for kit and quarterly plans
-      if (planType === "kit" || planType === "quarterly") {
+      // Add delivery address for kit, quarterly, and course + robotics kit orders
+      if (planType === "kit" || planType === "quarterly" || includeRoboticsKit) {
         orderPayload.deliveryAddress = deliveryAddress;
       }
 
@@ -1101,6 +1148,104 @@ export default function CheckoutPage() {
                     </div>
                   </div>
 
+                  {/* Robotics Starter Kit Add-on Option */}
+                  {isRoboticsCourse && (
+                    <div className="mt-6 rounded-2xl border-2 border-blue-200 bg-gradient-to-br from-blue-50/80 to-indigo-50/50 p-4 sm:p-5 space-y-3">
+                      <label className="flex items-start gap-3 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={includeRoboticsKit}
+                          onChange={(e) => setKitOption(e.target.checked ? "addon" : "none")}
+                          className="mt-1 h-5 w-5 rounded border-blue-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                              <Package size={17} className="text-blue-600 flex-shrink-0" />
+                              <span>
+                                {language === "bn"
+                                  ? `রোবোটিক্স স্টার্টার কিট যোগ করুন — ৳${resolvedKitPrice.toLocaleString()}`
+                                  : `Add Robotics Starter Kit — BDT ${resolvedKitPrice.toLocaleString()}`}
+                              </span>
+                            </span>
+                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
+                              {language === "bn" ? "ফ্রি হোম ডেলিভারি" : "Free Delivery"}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                            {language === "bn"
+                              ? "বি.দ্র.: শিক্ষার্থীর বাসায় আগে থেকেই যন্ত্রাংশ না থাকলে হাতে-কলমে প্র্যাকটিক্যাল ক্লাসের জন্য এই কিটটি প্রয়োজন হবে।"
+                              : "Note: The Robotics Starter Kit is required for hands-on practical classes if the student does not already have the components at home."}
+                          </p>
+                        </div>
+                      </label>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setKitOption("none")}
+                          className={`p-3 rounded-xl border text-left transition-all ${
+                            kitOption === "none"
+                              ? "bg-white border-blue-600 ring-2 ring-blue-100 shadow-sm"
+                              : "bg-white/70 border-slate-200 hover:border-blue-300"
+                          }`}
+                        >
+                          <p className="text-[11px] font-bold text-slate-500 uppercase">
+                            {language === "bn" ? "শুধু কোর্স" : "Course Only"}
+                          </p>
+                          <p className="text-sm font-black text-slate-900 mt-0.5">
+                            ৳{planPrice.toLocaleString()}
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setKitOption("addon")}
+                          className={`p-3 rounded-xl border text-left transition-all ${
+                            kitOption === "addon"
+                              ? "bg-white border-blue-600 ring-2 ring-blue-100 shadow-sm"
+                              : "bg-white/70 border-slate-200 hover:border-blue-300"
+                          }`}
+                        >
+                          <p className="text-[11px] font-bold text-blue-700 uppercase">
+                            {language === "bn" ? "+ কিট অ্যাড-অন" : "+ Starter Kit"}
+                          </p>
+                          <p className="text-sm font-black text-slate-900 mt-0.5">
+                            ৳{(planPrice + resolvedKitPrice).toLocaleString()}
+                            <span className="block text-[11px] font-semibold text-slate-500">
+                              (+BDT {resolvedKitPrice.toLocaleString()})
+                            </span>
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setKitOption("bundle")}
+                          className={`p-3 rounded-xl border text-left transition-all relative ${
+                            kitOption === "bundle"
+                              ? "bg-white border-purple-600 ring-2 ring-purple-100 shadow-sm"
+                              : "bg-white/70 border-slate-200 hover:border-purple-300"
+                          }`}
+                        >
+                          <span className="absolute -top-2 right-2 bg-purple-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                            {language === "bn" ? "সেরা সাশ্রয়" : "Best Value"}
+                          </span>
+                          <p className="text-[11px] font-bold text-purple-700 uppercase">
+                            {language === "bn" ? "কোর্স + কিট বান্ডেল" : "Course + Kit Bundle"}
+                          </p>
+                          <p className="text-sm font-black text-purple-900 mt-0.5">
+                            ৳{roboticsBundleTotal.toLocaleString()}
+                            <span className="block text-[11px] font-semibold text-emerald-700">
+                              {language === "bn"
+                                ? `৳${Math.max(0, planPrice + resolvedKitPrice - roboticsBundleTotal).toLocaleString()} সাশ্রয়`
+                                : `Save BDT ${Math.max(0, planPrice + resolvedKitPrice - roboticsBundleTotal).toLocaleString()}`}
+                            </span>
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Coupon Code */}
                   <div className="mt-6">
                     <label className="block text-sm font-semibold text-slate-700 mb-2">
@@ -1166,9 +1311,19 @@ export default function CheckoutPage() {
                   {/* Pricing Breakdown */}
                   <div className="space-y-3 text-sm mt-6">
                     <div className="flex justify-between text-slate-600">
-                      <span>{language === "bn" ? "সাবটোটাল" : "Subtotal"}</span>
+                      <span>{language === "bn" ? "কোর্স ফি" : "Course Fee"}</span>
                       <span>৳{planPrice.toLocaleString()}</span>
                     </div>
+                    {includeRoboticsKit && (
+                      <div className="flex justify-between text-slate-700">
+                        <span>
+                          {kitOption === "bundle"
+                            ? (language === "bn" ? "রোবোটিক্স কিট (বান্ডেল প্যাকেজ)" : "Robotics Starter Kit (Bundle)")
+                            : (language === "bn" ? "রোবোটিক্স স্টার্টার কিট অ্যাড-অন" : "Robotics Starter Kit Add-on")}
+                        </span>
+                        <span className="font-semibold text-blue-700">+৳{kitAddonAmount.toLocaleString()}</span>
+                      </div>
+                    )}
                     {coursePricing.hasDiscount ? (
                       <div className="flex justify-between text-slate-600">
                         <span>
@@ -1185,8 +1340,8 @@ export default function CheckoutPage() {
                       <div className="flex justify-between text-slate-600">
                         <span>
                           {language === "bn"
-                            ? `কুপন ছাড় (${appliedCoupon.code})`
-                            : `Coupon (${appliedCoupon.code})`}
+                            ? `কুপন ছাড় (${appliedCoupon.code} — কোর্স ফির উপর)`
+                            : `Coupon (${appliedCoupon.code} — on course fee)`}
                         </span>
                         <span className="text-green-600">
                           -৳{appliedCoupon.discountAmount.toLocaleString()}
@@ -1260,8 +1415,8 @@ export default function CheckoutPage() {
               </div>
             </div>
 
-            {/* Delivery Address Card (for kit and quarterly plans) */}
-            {(planType === "kit" || planType === "quarterly") && (
+            {/* Delivery Address Card (for kit, quarterly, and course + robotics kit orders) */}
+            {(planType === "kit" || planType === "quarterly" || includeRoboticsKit) && (
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-8">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-xl font-bold text-slate-900">

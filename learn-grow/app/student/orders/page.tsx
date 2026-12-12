@@ -225,6 +225,11 @@ export default function StudentOrdersPage() {
                       <div className="min-w-0">
                         <p className="text-[11px] font-bold text-slate-400 uppercase">{isBn ? "কোর্স শিরোনাম" : "Course"}</p>
                         <p className="font-bold text-sm text-[#2C2C2C] truncate">{order.courseId.title}</p>
+                        {order.includeKit && (
+                          <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800">
+                            {isBn ? "+ রোবোটিক্স স্টার্টার কিট অন্তর্ভুক্ত" : "+ Robotics Starter Kit Included"}
+                          </span>
+                        )}
                       </div>
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 shrink-0">
                         <Users className="w-3.5 h-3.5 text-slate-400" />

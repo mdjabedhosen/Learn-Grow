@@ -1,8 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import Script from "next/script";
-import { captureClickIds, getCookie } from "@/utils/tracking";
+import { useEffect, useState } from "react";
+import { captureClickIds } from "@/utils/tracking";
 
 interface TrackingConfig {
   isEnabled: boolean;
@@ -13,19 +12,52 @@ interface TrackingConfig {
   linkedinPartnerId?: string;
 }
 
+declare global {
+  interface Window {
+    fbq?: (...args: any[]) => void;
+    _fbq?: any;
+    ttq?: any;
+    TiktokAnalyticsObject?: string;
+    dataLayer?: any[];
+    gtag?: (...args: any[]) => void;
+    _linkedin_partner_id?: string;
+    _linkedin_data_partner_ids?: string[];
+    lintrk?: any;
+    __lgPixelsLoaded?: Record<string, boolean>;
+  }
+}
+
+function injectExternalScript(id: string, src: string, onLoad?: () => void) {
+  if (typeof document === "undefined") return;
+  if (document.getElementById(id)) {
+    if (onLoad) onLoad();
+    return;
+  }
+  const script = document.createElement("script");
+  script.id = id;
+  script.async = true;
+  script.src = src;
+  if (onLoad) script.onload = onLoad;
+  document.head.appendChild(script);
+}
+
 export default function TrackingScripts() {
-  const [config, setConfig] = useState<TrackingConfig | null>(null);
+  const [config, setConfig] = useState<TrackingConfig>(() => ({
+    isEnabled: true,
+    metaPixelId: process.env.NEXT_PUBLIC_META_PIXEL_ID || "",
+    tiktokPixelId: process.env.NEXT_PUBLIC_TIKTOK_PIXEL_ID || "",
+    ga4MeasurementId: process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || "",
+    linkedinPartnerId: process.env.NEXT_PUBLIC_LINKEDIN_PARTNER_ID || "",
+  }));
 
   useEffect(() => {
-    // 1. Capture and save click IDs from URL parameters (fbclid, ttclid, gclid, li_fat_id)
     captureClickIds();
 
-    // 2. Fetch active tracking pixel IDs from backend with env fallback
     const fetchConfig = async () => {
-      const envMeta = process.env.NEXT_PUBLIC_META_PIXEL_ID;
-      const envTikTok = process.env.NEXT_PUBLIC_TIKTOK_PIXEL_ID;
-      const envGA4 = process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID;
-      const envLinkedIn = process.env.NEXT_PUBLIC_LINKEDIN_PARTNER_ID;
+      const envMeta = process.env.NEXT_PUBLIC_META_PIXEL_ID || "";
+      const envTikTok = process.env.NEXT_PUBLIC_TIKTOK_PIXEL_ID || "";
+      const envGA4 = process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || "";
+      const envLinkedIn = process.env.NEXT_PUBLIC_LINKEDIN_PARTNER_ID || "";
 
       try {
         const baseRaw = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5005";
@@ -36,156 +68,99 @@ export default function TrackingScripts() {
           const json = await res.json();
           if (json.success && json.data) {
             setConfig({
-              ...json.data,
+              isEnabled: json.data.isEnabled !== false,
               metaPixelId: json.data.metaPixelId || envMeta,
               tiktokPixelId: json.data.tiktokPixelId || envTikTok,
               ga4MeasurementId: json.data.ga4MeasurementId || envGA4,
+              googleAdsConversionId: json.data.googleAdsConversionId || "",
               linkedinPartnerId: json.data.linkedinPartnerId || envLinkedIn,
             });
-            return;
           }
         }
       } catch {
-        // Fallback to public env variables if backend is cold
+        // Keep env fallback if backend is unavailable
       }
-
-      setConfig({
-        isEnabled: true,
-        metaPixelId: envMeta,
-        tiktokPixelId: envTikTok,
-        ga4MeasurementId: envGA4,
-        linkedinPartnerId: envLinkedIn,
-      });
     };
 
     fetchConfig();
   }, []);
 
-  if (!config || !config.isEnabled) return null;
+  useEffect(() => {
+    if (!config.isEnabled || typeof window === "undefined") return;
+    window.__lgPixelsLoaded = window.__lgPixelsLoaded || {};
 
-  return (
-    <>
-      {/* ======================================================== */}
-      {/* 1. META / FACEBOOK PIXEL INITIALIZATION                 */}
-      {/* ======================================================== */}
-      {config.metaPixelId && (
-        <>
-          <Script
-            id="meta-pixel-init"
-            strategy="afterInteractive"
-            dangerouslySetInnerHTML={{
-              __html: `
-                !function(f,b,e,v,n,t,s)
-                {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-                n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-                if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-                n.queue=[];t=b.createElement(e);t.async=!0;
-                t.src=v;s=b.getElementsByTagName(e)[0];
-                s.parentNode.insertBefore(t,s)}(window, document,'script',
-                'https://connect.facebook.net/en_US/fbevents.js');
-                fbq('init', '${config.metaPixelId}');
-                fbq('track', 'PageView');
-              `,
-            }}
-          />
-          <noscript>
-            <img
-              height="1"
-              width="1"
-              style={{ display: "none" }}
-              src={`https://www.facebook.com/tr?id=${config.metaPixelId}&ev=PageView&noscript=1`}
-              alt=""
-            />
-          </noscript>
-        </>
-      )}
+    // 1. Meta Pixel (direct DOM injection so dynamic config IDs always execute)
+    if (config.metaPixelId && !window.__lgPixelsLoaded[`meta:${config.metaPixelId}`]) {
+      window.__lgPixelsLoaded[`meta:${config.metaPixelId}`] = true;
+      if (!window.fbq) {
+        const n: any = function (...args: any[]) {
+          if (n.callMethod) n.callMethod.apply(n, args);
+          else n.queue.push(args);
+        };
+        if (!window._fbq) window._fbq = n;
+        n.push = n;
+        n.loaded = true;
+        n.version = "2.0";
+        n.queue = [];
+        window.fbq = n;
+      }
+      injectExternalScript("meta-pixel-fbevents", "https://connect.facebook.net/en_US/fbevents.js");
+      window.fbq?.("init", config.metaPixelId);
+      window.fbq?.("track", "PageView");
+    }
 
-      {/* ======================================================== */}
-      {/* 2. TIKTOK PIXEL INITIALIZATION                          */}
-      {/* ======================================================== */}
-      {config.tiktokPixelId && (
-        <Script
-          id="tiktok-pixel-init"
-          strategy="afterInteractive"
-          dangerouslySetInnerHTML={{
-            __html: `
-              !function (w, d, t) {
-                w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie","holdConsent","revokeConsent","grantConsent"],ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.instance=function(t){for(var e=ttq._i[t]||[],n=0;n<ttq.methods.length;n++)ttq.setAndDefer(e,ttq.methods[n]);return e},ttq.load=function(e,n){var r="https://analytics.tiktok.com/i18n/pixel/events.js",o=n&&n.partner;ttq._i=ttq._i||{},ttq._i[e]=[],ttq._i[e]._u=r,ttq._t=ttq._t||{},ttq._t[e]=+new Date,ttq._o=ttq._o||{},ttq._o[e]=n||{};var a=document.createElement("script");a.type="text/javascript",a.async=!0,a.src=r+"?sdkid="+e+"&lib="+t;var c=document.getElementsByTagName("script")[0];c.parentNode.insertBefore(a,c)};
-                ttq.load('${config.tiktokPixelId}');
-                ttq.page();
-              }(window, document, 'ttq');
-            `,
-          }}
-        />
-      )}
+    // 2. TikTok Pixel
+    if (config.tiktokPixelId && !window.__lgPixelsLoaded[`tt:${config.tiktokPixelId}`]) {
+      window.__lgPixelsLoaded[`tt:${config.tiktokPixelId}`] = true;
+      window.TiktokAnalyticsObject = "ttq";
+      const ttq = (window.ttq = window.ttq || []);
+      const methods = [
+        "page", "track", "identify", "instances", "debug", "on", "off",
+        "once", "ready", "alias", "group", "enableCookie", "disableCookie",
+        "holdConsent", "revokeConsent", "grantConsent",
+      ];
+      methods.forEach((m) => {
+        ttq[m] = (...args: any[]) => ttq.push([m, ...args]);
+      });
+      injectExternalScript(
+        "tiktok-pixel-events",
+        `https://analytics.tiktok.com/i18n/pixel/events.js?sdkid=${encodeURIComponent(config.tiktokPixelId)}&lib=ttq`
+      );
+      ttq.page();
+    }
 
-      {/* ======================================================== */}
-      {/* 3. GOOGLE ANALYTICS 4 / ADS (gtag.js)                   */}
-      {/* ======================================================== */}
-      {config.ga4MeasurementId && (
-        <>
-          <Script
-            src={`https://www.googletagmanager.com/gtag/js?id=${config.ga4MeasurementId}`}
-            strategy="afterInteractive"
-          />
-          <Script
-            id="google-analytics-init"
-            strategy="afterInteractive"
-            dangerouslySetInnerHTML={{
-              __html: `
-                window.dataLayer = window.dataLayer || [];
-                function gtag(){dataLayer.push(arguments);}
-                gtag('js', new Date());
-                gtag('config', '${config.ga4MeasurementId}', {
-                  page_path: window.location.pathname,
-                });
-                ${
-                  config.googleAdsConversionId
-                    ? `gtag('config', '${config.googleAdsConversionId}');`
-                    : ""
-                }
-              `,
-            }}
-          />
-        </>
-      )}
+    // 3. Google Analytics 4 / Google Ads
+    if (config.ga4MeasurementId && !window.__lgPixelsLoaded[`ga4:${config.ga4MeasurementId}`]) {
+      window.__lgPixelsLoaded[`ga4:${config.ga4MeasurementId}`] = true;
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = function (...args: any[]) {
+        window.dataLayer!.push(args);
+      };
+      window.gtag("js", new Date());
+      window.gtag("config", config.ga4MeasurementId, { page_path: window.location.pathname });
+      if (config.googleAdsConversionId) {
+        window.gtag("config", config.googleAdsConversionId);
+      }
+      injectExternalScript(
+        "ga4-gtag-js",
+        `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(config.ga4MeasurementId)}`
+      );
+    }
 
-      {/* ======================================================== */}
-      {/* 4. LINKEDIN INSIGHT TAG INITIALIZATION                  */}
-      {/* ======================================================== */}
-      {config.linkedinPartnerId && (
-        <>
-          <Script
-            id="linkedin-insight-init"
-            strategy="afterInteractive"
-            dangerouslySetInnerHTML={{
-              __html: `
-                _linkedin_partner_id = "${config.linkedinPartnerId}";
-                window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
-                window._linkedin_data_partner_ids.push(_linkedin_partner_id);
-                (function(l) {
-                  if (!l){window.lintrk = function(a,b){window.lintrk.q.push([a,b])};
-                  window.lintrk.q=[]}
-                  var s = document.getElementsByTagName("script")[0];
-                  var b = document.createElement("script");
-                  b.type = "text/javascript";b.async = true;
-                  b.src = "https://snap.licdn.com/li.lms-analytics/insight.min.js";
-                  s.parentNode.insertBefore(b, s);
-                })(window.lintrk);
-              `,
-            }}
-          />
-          <noscript>
-            <img
-              height="1"
-              width="1"
-              style={{ display: "none" }}
-              alt=""
-              src={`https://px.ads.linkedin.com/collect/?pid=${config.linkedinPartnerId}&fmt=gif`}
-            />
-          </noscript>
-        </>
-      )}
-    </>
-  );
+    // 4. LinkedIn Insight Tag
+    if (config.linkedinPartnerId && !window.__lgPixelsLoaded[`li:${config.linkedinPartnerId}`]) {
+      window.__lgPixelsLoaded[`li:${config.linkedinPartnerId}`] = true;
+      window._linkedin_partner_id = config.linkedinPartnerId;
+      window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
+      window._linkedin_data_partner_ids.push(config.linkedinPartnerId);
+      if (!window.lintrk) {
+        const lintrk: any = (a: any, b: any) => lintrk.q.push([a, b]);
+        lintrk.q = [];
+        window.lintrk = lintrk;
+      }
+      injectExternalScript("linkedin-insight-js", "https://snap.licdn.com/li.lms-analytics/insight.min.js");
+    }
+  }, [config]);
+
+  return null;
 }

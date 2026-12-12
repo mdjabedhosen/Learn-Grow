@@ -164,11 +164,16 @@ export const createOrder = async (req: Request, res: Response) => {
       });
     }
 
-    // Validate delivery address for quarterly and kit
-    if ((planType === "quarterly" || planType === "kit") && !req.body.deliveryAddress) {
+    // Validate delivery address for quarterly, kit, or single course with robotics kit add-on
+    const includesRoboticsKit =
+      req.body.includeKit === true ||
+      req.body.kitOption === "addon" ||
+      req.body.kitOption === "bundle";
+
+    if ((planType === "quarterly" || planType === "kit" || includesRoboticsKit) && !req.body.deliveryAddress) {
       return res.status(400).json({ 
         success: false, 
-        message: "Delivery address is required for quarterly and kit plans" 
+        message: "Delivery address is required for orders with a physical kit" 
       });
     }
 

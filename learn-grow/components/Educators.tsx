@@ -198,19 +198,47 @@ export default function Educators() {
     const dbTeam = Array.isArray(teamData?.data) ? teamData.data : [];
     const dbInstructors = Array.isArray(instructorsData?.data) ? instructorsData.data : [];
 
+    const normalizeName = (value?: string) =>
+      (value || "")
+        .toLowerCase()
+        .replace(/\bmd\.?\b/g, "")
+        .replace(/[^a-z0-9\u0980-\u09ff]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
     const result: TutorCardItem[] = [];
     const processedIds = new Set<string>();
+    const processedNames = new Set<string>();
+    const processedEmails = new Set<string>();
+
+    const markProcessed = (item: { _id?: any; userId?: any; name?: string; email?: string }, extraKeys: string[] = []) => {
+      if (item._id) processedIds.add(String(item._id));
+      if (item.userId) processedIds.add(String(item.userId));
+      const norm = normalizeName(item.name);
+      if (norm) processedNames.add(norm);
+      if (item.email) processedEmails.add(String(item.email).toLowerCase().trim());
+      extraKeys.forEach((k) => processedNames.add(normalizeName(k)));
+    };
+
+    const isAlreadyProcessed = (item: { _id?: any; userId?: any; name?: string; email?: string }) => {
+      if (item._id && processedIds.has(String(item._id))) return true;
+      if (item.userId && processedIds.has(String(item.userId))) return true;
+      const norm = normalizeName(item.name);
+      if (norm && processedNames.has(norm)) return true;
+      const email = item.email ? String(item.email).toLowerCase().trim() : "";
+      if (email && processedEmails.has(email)) return true;
+      return false;
+    };
 
     // 1. Process Core Real Tutor Specs (with DB data overlay if available)
     REAL_TUTOR_SPECS.forEach((spec, idx) => {
-      // Find matching DB team member or approved instructor
       const matchedTeam = dbTeam.find((m: any) => {
         const str = `${m.name || ""} ${m.email || ""}`.toLowerCase();
         return spec.matchKeys.some((k) => str.includes(k));
       });
 
-      // If matched in dbTeam, check if admin explicitly hid this member
       if (matchedTeam && matchedTeam.showOnHome === false) {
+        markProcessed(matchedTeam, [spec.name]);
         return;
       }
 
@@ -225,11 +253,9 @@ export default function Educators() {
       const theme = BRAND_THEMES[idx % BRAND_THEMES.length];
 
       if (matchedDb) {
-        const dbId = String(matchedDb._id || spec.id);
-        processedIds.add(dbId);
+        if (isAlreadyProcessed(matchedDb)) return;
+        markProcessed(matchedDb, [spec.name]);
         processedIds.add(spec.id);
-        const normName = (matchedDb.name || spec.name).toLowerCase().trim();
-        processedIds.add(normName);
 
         let tags = spec.tags;
         if (Array.isArray(matchedDb.expertise) && matchedDb.expertise.length > 0) {
@@ -242,7 +268,7 @@ export default function Educators() {
         const finalImage = dbImg || spec.image || "/images/tutors/tutor-tanvir.png";
 
         result.push({
-          id: dbId,
+          id: String(matchedDb._id || spec.id),
           name: matchedDb.name || spec.name,
           roleEn: matchedDb.role || spec.roleEn,
           roleBn: matchedDb.role || spec.roleBn,
@@ -263,8 +289,9 @@ export default function Educators() {
           theme,
         });
       } else {
+        if (processedNames.has(normalizeName(spec.name))) return;
         processedIds.add(spec.id);
-        processedIds.add(spec.name.toLowerCase().trim());
+        processedNames.add(normalizeName(spec.name));
         result.push({
           id: spec.id,
           name: spec.name,
@@ -283,21 +310,10 @@ export default function Educators() {
 
     // 2. Add ANY EXTRA TEAM MEMBERS selected by Admin from admin panel (showOnHome: true)
     dbTeam.forEach((member: any) => {
-      const memberId = String(member._id);
-      const normName = (member.name || "").toLowerCase().trim();
+      if (isAlreadyProcessed(member)) return;
+      if (member.showOnHome === false) return;
 
-      // Skip if already processed in Core Specs
-      if (processedIds.has(memberId) || processedIds.has(normName)) {
-        return;
-      }
-
-      // Only include if showOnHome is not false
-      if (member.showOnHome === false) {
-        return;
-      }
-
-      processedIds.add(memberId);
-      processedIds.add(normName);
+      markProcessed(member);
 
       const theme = BRAND_THEMES[result.length % BRAND_THEMES.length];
       const finalImage = resolveImageSrc(member.image) || "/images/tutors/tutor-tanvir.png";
@@ -321,7 +337,7 @@ export default function Educators() {
         : "3+ years of experience";
 
       result.push({
-        id: memberId,
+        id: String(member._id),
         name: member.name,
         roleEn: roleStr,
         roleBn: roleStr,
@@ -338,14 +354,8 @@ export default function Educators() {
     return result;
   }, [teamData, instructorsData]);
 
-  // Ensure enough items for seamless infinite 4-column loop advancing 1-by-1
-  const displayTutors = useMemo(() => {
-    if (tutorsList.length === 0) return [];
-    if (tutorsList.length < 8) {
-      return [...tutorsList, ...tutorsList];
-    }
-    return tutorsList;
-  }, [tutorsList]);
+  // Keep unique tutor cards without duplicating teachers in the carousel
+  const displayTutors = tutorsList;
 
   const toggleCard = (id: string) => {
     setFlippedCardId((prev) => (prev === id ? null : id));
@@ -399,7 +409,7 @@ export default function Educators() {
         <div className="relative">
           <Swiper
             modules={[Autoplay, Pagination, Navigation]}
-            loop={true}
+            loop={displayTutors.length > 4}
             slidesPerGroup={1}
             speed={600}
             autoplay={{

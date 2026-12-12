@@ -14,6 +14,8 @@ import {
 } from "@nextui-org/react";
 import { useGetCourseByIdQuery } from "@/redux/api/courseApi";
 import { useGetMyOrdersQuery } from "@/redux/api/orderApi";
+import { useGetCommissionQuery } from "@/redux/api/settingsApi";
+import { useGetActiveCombosQuery } from "@/redux/api/comboApi";
 import { useRouter } from "next/navigation";
 import { useSelector } from "react-redux";
 import type { RootState } from "@/redux/store";
@@ -71,6 +73,7 @@ import {
     FileText,
     Target,
     AlertTriangle,
+    Package,
 } from "lucide-react";
 import "@/styles/prose.css";
 
@@ -115,6 +118,9 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
     const router = useRouter();
     const [selectedTab, setSelectedTab] = useState("overview");
     const [language, setLanguage] = useState<"en" | "bn">("bn");
+    const [kitSelection, setKitSelection] = useState<"none" | "addon" | "bundle">("none");
+    const { data: settingsData } = useGetCommissionQuery();
+    const { data: combosData } = useGetActiveCombosQuery({ page: 1, limit: 5 });
 
     // Synchronize language from localStorage / event listener
     useEffect(() => {
@@ -273,7 +279,8 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
             return;
         }
 
-        router.push(`/checkout?plan=single&courseId=${actualCourseId}`);
+        const kitQuery = isRobotics && kitSelection !== "none" ? `&kit=${kitSelection}` : "";
+        router.push(`/checkout?plan=single&courseId=${actualCourseId}${kitQuery}`);
     };
 
     // Matched enriched detail from coursesData.ts
@@ -287,6 +294,18 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
 
     const isPython = (course?.title || "").toLowerCase().includes("python") || courseId.toLowerCase().includes("python");
     const isRobotics = (course?.title || "").toLowerCase().includes("robot") || (course?.title || "").toLowerCase().includes("arduino") || courseId.toLowerCase().includes("robot");
+
+    const kitAddonPrice = Number(settingsData?.data?.kitPrice) || 3999;
+    const roboticsBundlePrice = useMemo(() => {
+        const list = Array.isArray(combosData?.data) ? combosData.data : [];
+        const matched = list.find((c: any) =>
+            c?.isActive !== false &&
+            ((Array.isArray(c?.courses) && c.courses.some((cc: any) => (cc?._id || cc) === actualCourseId || /robot/i.test(cc?.title || ""))) ||
+             /robot|রোবট/i.test(c?.name || ""))
+        );
+        const val = matched ? Number(matched.discountPrice ?? matched.price) : 5799;
+        return val > 0 ? val : 5799;
+    }, [combosData, actualCourseId]);
 
     // Standardized course title and subtitle
     const displayTitle = useMemo(() => {
@@ -1130,12 +1149,87 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                     ) : null}
                                     </div>
                                 <div className="text-3xl sm:text-4xl font-black text-[#2C2C2C] tracking-tight">
-                                    {formatLocalizedPrice(currentPrice, language)}
+                                    {formatLocalizedPrice(
+                                        isRobotics && kitSelection === "addon"
+                                            ? currentPrice + kitAddonPrice
+                                            : isRobotics && kitSelection === "bundle"
+                                            ? roboticsBundlePrice
+                                            : currentPrice,
+                                        language
+                                    )}
                                 </div>
                                 <p className="text-[11px] text-gray-400 mt-1">
-                                    {language === "en" ? "Full Course Tuition • No Hidden Fees" : "সম্পূর্ণ কোর্সের ফি • কোনো অতিরিক্ত ফি নেই"}
+                                    {isRobotics && kitSelection !== "none"
+                                        ? (language === "en" ? "Course + Robotics Kit (Free Delivery)" : "কোর্স + রোবোটিক্স কিট (ফ্রি ডেলিভারি)")
+                                        : (language === "en" ? "Full Course Tuition • No Hidden Fees" : "সম্পূর্ণ কোর্সের ফি • কোনো অতিরিক্ত ফি নেই")}
                                 </p>
                             </div>
+
+                            {/* Robotics Kit Add-on & Bundle Selector */}
+                            {isRobotics && !isFree && !hasAccess && !isAwaitingApproval && (
+                                <div className="rounded-2xl border-2 border-blue-100 bg-blue-50/60 p-3.5 space-y-2.5">
+                                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={kitSelection !== "none"}
+                                            onChange={(e) => setKitSelection(e.target.checked ? "addon" : "none")}
+                                            className="mt-1 h-4 w-4 rounded border-blue-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                                        />
+                                        <div className="flex-1 min-w-0">
+                                            <div className="flex items-center justify-between gap-1.5">
+                                                <span className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                                                    <Package className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
+                                                    <span>
+                                                        {language === "en"
+                                                            ? `Add Robotics Starter Kit — BDT ${kitAddonPrice.toLocaleString()}`
+                                                            : `রোবোটিক্স স্টার্টার কিট যোগ করুন — ৳${toBengaliDigits(kitAddonPrice.toLocaleString())}`}
+                                                    </span>
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-slate-600 leading-snug mt-1">
+                                                {language === "en"
+                                                    ? "Required for hands-on practice if the student does not already have the components at home."
+                                                    : "শিক্ষার্থীর বাসায় প্রয়োজনীয় যন্ত্রাংশ না থাকলে প্র্যাকটিক্যাল ক্লাস করার জন্য কিটটি প্রয়োজন হবে।"}
+                                            </p>
+                                        </div>
+                                    </label>
+
+                                    <div className="grid grid-cols-2 gap-2 pt-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setKitSelection("addon")}
+                                            className={`px-2.5 py-2 rounded-xl border text-left transition-all ${
+                                                kitSelection === "addon"
+                                                    ? "bg-white border-blue-600 ring-2 ring-blue-100 shadow-xs"
+                                                    : "bg-white/70 border-slate-200 hover:border-blue-300"
+                                            }`}
+                                        >
+                                            <p className="text-[10px] font-bold text-slate-500 uppercase">
+                                                {language === "en" ? "Kit Add-on" : "কিট অ্যাড-অন"}
+                                            </p>
+                                            <p className="text-xs font-black text-slate-900">
+                                                +{formatLocalizedPrice(kitAddonPrice, language)}
+                                            </p>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setKitSelection("bundle")}
+                                            className={`px-2.5 py-2 rounded-xl border text-left transition-all ${
+                                                kitSelection === "bundle"
+                                                    ? "bg-white border-purple-600 ring-2 ring-purple-100 shadow-xs"
+                                                    : "bg-white/70 border-slate-200 hover:border-purple-300"
+                                            }`}
+                                        >
+                                            <p className="text-[10px] font-bold text-purple-700 uppercase">
+                                                {language === "en" ? "Course + Kit Bundle" : "কোর্স + কিট বান্ডেল"}
+                                            </p>
+                                            <p className="text-xs font-black text-purple-900">
+                                                {formatLocalizedPrice(roboticsBundlePrice, language)}
+                                            </p>
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Action Buttons (Placed Directly Above the Fold) */}
                             <div className="space-y-2.5 pt-1">
@@ -1177,7 +1271,14 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                             isDisabled={!isEnrollmentOpen(course)}
                                         >
                                             {isEnrollmentOpen(course) 
-                                                ? `${language === "en" ? "Enroll Now — " : "এনরোল করুন — "}${formatLocalizedPrice(currentPrice, language)}`
+                                                ? `${language === "en" ? "Enroll Now — " : "এনরোল করুন — "}${formatLocalizedPrice(
+                                                    isRobotics && kitSelection === "addon"
+                                                        ? currentPrice + kitAddonPrice
+                                                        : isRobotics && kitSelection === "bundle"
+                                                        ? roboticsBundlePrice
+                                                        : currentPrice,
+                                                    language
+                                                )}`
                                                 : (language === "en" ? "Enrollment Closed" : "ভর্তি বন্ধ রয়েছে")}
                                         </Button>
 

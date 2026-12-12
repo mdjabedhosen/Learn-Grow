@@ -284,26 +284,54 @@ export default function TutorsPage() {
     []
   );
 
-  // Map real backend database instructors into display items
+  // Map real backend database instructors AND newly added team instructors into display items
   const tutors: InstructorItem[] = useMemo(() => {
     const userInstructors = Array.isArray(instructorsResponse?.data) ? instructorsResponse.data : [];
     const teamMembers = Array.isArray(teamResponse?.data) ? teamResponse.data : [];
 
-    // Filter team members who are instructors/teachers/educators/trainers/mentors or leaders
-    const pool: any[] = [];
-    teamMembers
-      .filter((m: any) => /\b(instructor|teacher|educator|trainer|mentor|faculty|founder|ceo)\b/i.test(m.role || "") || (m.domain && m.domain.trim().length > 0))
-      .forEach((m: any) => pool.push(m));
+    const normalizeName = (value?: string) =>
+      (value || "")
+        .toLowerCase()
+        .replace(/\bmd\.?\b/g, "")
+        .replace(/[^a-z0-9\u0980-\u09ff]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
 
-    userInstructors.forEach((m: any) => {
-      if (!pool.some((x) => (x.name || "").toLowerCase() === (m.name || "").toLowerCase())) {
-        pool.push(m);
-      }
-    });
+    const categoryMeta: Record<
+      "robotics" | "coding" | "gamedev" | "ai",
+      { en: string; bn: string }
+    > = {
+      robotics: { en: "Robotics & Arduino", bn: "রোবটিক্স ও আর্দুইনো" },
+      coding: { en: "Master Coder", bn: "মাস্টার কোডার" },
+      gamedev: { en: "Game Development", bn: "গেম ডেভেলপমেন্ট" },
+      ai: { en: "Python & AI", bn: "পাইথন ও এআই" },
+    };
 
-    // Map strictly the 5 authentic Learn & Grow educators
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+    const seenEmails = new Set<string>();
+
+    const markSeen = (record: { _id?: any; userId?: any; name?: string; email?: string }, extraName?: string) => {
+      if (record._id) seenIds.add(String(record._id));
+      if (record.userId) seenIds.add(String(record.userId));
+      const norm = normalizeName(record.name);
+      if (norm) seenNames.add(norm);
+      if (extraName) seenNames.add(normalizeName(extraName));
+      if (record.email) seenEmails.add(String(record.email).toLowerCase().trim());
+    };
+
+    const isSeen = (record: { _id?: any; userId?: any; name?: string; email?: string }) => {
+      if (record._id && seenIds.has(String(record._id))) return true;
+      if (record.userId && seenIds.has(String(record.userId))) return true;
+      const norm = normalizeName(record.name);
+      if (norm && seenNames.has(norm)) return true;
+      const email = record.email ? String(record.email).toLowerCase().trim() : "";
+      if (email && seenEmails.has(email)) return true;
+      return false;
+    };
+
+    // 1. Enrich the core Learn & Grow educators with live DB updates
     const mappedTutors: InstructorItem[] = AUTHENTIC_TUTORS_SPEC.map((spec) => {
-      // Find matching database records in users and team collections
       const userRecord = userInstructors.find((u: any) => {
         const nameAndEmail = `${u.name || ""} ${u.email || ""}`.toLowerCase();
         return spec.matchKeys.some((k) => nameAndEmail.includes(k));
@@ -313,6 +341,11 @@ export default function TutorsPage() {
         return spec.matchKeys.some((k) => nameAndEmail.includes(k));
       });
       const matchedDb = teamRecord || userRecord;
+
+      if (userRecord) markSeen(userRecord, spec.name);
+      if (teamRecord) markSeen(teamRecord, spec.name);
+      seenNames.add(normalizeName(spec.name));
+      seenIds.add(spec.key);
 
       if (matchedDb || userRecord || teamRecord) {
         const dbExpertise = teamRecord?.expertise?.length ? teamRecord.expertise : userRecord?.expertise;
@@ -367,6 +400,66 @@ export default function TutorsPage() {
         institution: spec.institution,
       };
     });
+
+    // 2. Sync any NEW team instructors added via Admin Team Management
+    const isTeachingTeamMember = (m: any) => {
+      const role = (m.role || "").toLowerCase();
+      const hasInstructorRole = /\b(instructor|teacher|educator|trainer|mentor|faculty|tutor|lecturer|coach)\b/i.test(role);
+      if (hasInstructorRole) return true;
+      const isNonTeachingRole = /\b(intern|marketing|sales|coo|cfo|hr|executive|support|admin|operations)\b/i.test(role);
+      return !isNonTeachingRole && Boolean(m.domain && String(m.domain).trim().length > 0);
+    };
+
+    const appendDynamicTutor = (record: any, isTeamRecord: boolean) => {
+      if (!record || !record.name || isSeen(record)) return;
+      markSeen(record);
+
+      const category = categorizeInstructor(record);
+      const catLabel = categoryMeta[category];
+
+      let tags: string[] = [];
+      if (Array.isArray(record.expertise) && record.expertise.length > 0) {
+        tags = record.expertise.slice(0, 3);
+      } else if (typeof record.expertise === "string" && record.expertise.trim()) {
+        tags = record.expertise.split(",").map((s: string) => s.trim()).slice(0, 3);
+      } else if (record.domain && String(record.domain).trim()) {
+        tags = [String(record.domain).trim()];
+      } else {
+        tags = [catLabel.en];
+      }
+
+      const rawExp = record.yearsOfExperience;
+      const exp = rawExp
+        ? (String(rawExp).toLowerCase().includes("exp") || String(rawExp).toLowerCase().includes("year")
+            ? String(rawExp)
+            : `${rawExp}+ Years Exp`)
+        : "3+ Years Exp";
+
+      const imgSrc = resolveImageSrc(isTeamRecord ? record.image : (record.profileImage || record.image));
+
+      mappedTutors.push({
+        id: String(record._id || record.name),
+        name: record.name,
+        role: (isTeamRecord ? record.role : record.qualification) || "Instructor",
+        category,
+        categoryLabelEn: catLabel.en,
+        categoryLabelBn: catLabel.bn,
+        tags,
+        image: imgSrc || "/images/tutors/tutor-tanvir.png",
+        themeIndex: mappedTutors.length % TUTOR_THEMES.length,
+        bio: record.bio || "লার্ন অ্যান্ড গ্রো-এর নিবেদিতপ্রাণ শিক্ষক ও মেন্টর।",
+        experience: exp,
+        rating: "4.9",
+        qualification: (isTeamRecord ? record.role : record.qualification) || "STEM Instructor",
+        institution: record.institution || (record.domain ? `${record.domain} | Learn & Grow` : "Learn & Grow"),
+      });
+    };
+
+    teamMembers
+      .filter(isTeachingTeamMember)
+      .forEach((m: any) => appendDynamicTutor(m, true));
+
+    userInstructors.forEach((u: any) => appendDynamicTutor(u, false));
 
     return mappedTutors;
   }, [instructorsResponse, teamResponse, AUTHENTIC_TUTORS_SPEC]);

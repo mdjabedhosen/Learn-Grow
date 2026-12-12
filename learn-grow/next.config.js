@@ -65,7 +65,8 @@ const nextConfig = {
   poweredByHeader: false,
 
   images: {
-    unoptimized: true, // Required for static export
+    unoptimized: false, // Standalone Node server supports sharp WebP/AVIF optimization
+    formats: ["image/avif", "image/webp"],
     remotePatterns: [
       {
         protocol: "https",
@@ -115,6 +116,12 @@ const nextConfig = {
       {
         protocol: "https",
         hostname: "cdn.pixabay.com",
+        port: "",
+        pathname: "**",
+      },
+      {
+        protocol: "https",
+        hostname: "res.cloudinary.com",
         port: "",
         pathname: "**",
       },

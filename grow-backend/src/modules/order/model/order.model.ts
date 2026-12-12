@@ -5,6 +5,9 @@ export interface IOrder extends Document {
   planType: "single" | "quarterly" | "kit" | "school" | "combo";
   courseId?: mongoose.Types.ObjectId;
   comboId?: mongoose.Types.ObjectId; // For combo purchases
+  includeKit?: boolean;
+  kitOption?: "none" | "addon" | "bundle";
+  kitPrice?: number;
   paymentMethodId: mongoose.Types.ObjectId;
   transactionId: string;
   senderNumber: string;
@@ -68,6 +71,20 @@ const orderSchema = new Schema<IOrder>(
       required: function (this: IOrder) {
         return this.planType === "combo";
       },
+    },
+    includeKit: {
+      type: Boolean,
+      default: false,
+    },
+    kitOption: {
+      type: String,
+      enum: ["none", "addon", "bundle"],
+      default: "none",
+    },
+    kitPrice: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     paymentMethodId: {
       type: Schema.Types.ObjectId,

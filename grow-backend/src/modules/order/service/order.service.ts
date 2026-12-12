@@ -80,6 +80,9 @@ const sendOrderEmail = async (order: any) => {
       studentEmail: user.email || "",
       planType: order.planType,
       courseTitle: course.title || undefined,
+      includeKit: Boolean(order.includeKit),
+      kitOption: order.kitOption || "none",
+      kitPrice: Number(order.kitPrice || 0),
       price: order.price,
       transactionId: order.transactionId,
       paymentMethod: paymentMethod.name || undefined,
@@ -166,6 +169,8 @@ export const createOrderService = async (
     planType: "single" | "quarterly" | "kit" | "combo";
     courseId?: string;
     comboId?: string;
+    includeKit?: boolean;
+    kitOption?: "none" | "addon" | "bundle";
     paymentMethodId: string;
     transactionId: string;
     senderNumber: string;
@@ -214,6 +219,8 @@ export const createOrderService = async (
       planType,
       courseId,
       comboId,
+      includeKit,
+      kitOption,
       paymentMethodId,
       transactionId,
       senderNumber,
@@ -273,8 +280,24 @@ export const createOrderService = async (
       }
     }
 
-    // Validate delivery address for quarterly and kit
-    if (planType === "quarterly" || planType === "kit") {
+    // Determine whether this single-course order includes the Robotics Starter Kit
+    const isRoboticsCourse =
+      planType === "single" &&
+      course &&
+      /robot|arduino/i.test(`${course.title || ""} ${(course as any).slug || ""}`);
+
+    let effectiveKitOption: "none" | "addon" | "bundle" = "none";
+    if (planType === "single" && isRoboticsCourse) {
+      if (kitOption === "bundle") {
+        effectiveKitOption = "bundle";
+      } else if (kitOption === "addon" || includeKit === true) {
+        effectiveKitOption = "addon";
+      }
+    }
+    const effectiveIncludeKit = effectiveKitOption !== "none";
+
+    // Validate delivery address for quarterly, kit, or single course with kit add-on
+    if (planType === "quarterly" || planType === "kit" || effectiveIncludeKit) {
       if (
         !deliveryAddress ||
         !deliveryAddress.name ||
@@ -296,6 +319,7 @@ export const createOrderService = async (
 
     // Base amount per plan, derived from the database record.
     let basePrice: number;
+    let kitFee = 0;
     let pricingCourse: any = null;
 
     if (planType === "combo" && combo) {
@@ -305,6 +329,19 @@ export const createOrderService = async (
     } else if (planType === "single" && course) {
       pricingCourse = course;
       basePrice = getCoursePricing(course).effectivePrice;
+      if (effectiveKitOption === "addon") {
+        kitFee = await getKitPrice();
+      } else if (effectiveKitOption === "bundle") {
+        const activeBundle = await Combo.findOne({
+          isActive: true,
+          courses: course._id,
+        }).lean();
+        const bundleTotal =
+          activeBundle && (activeBundle.discountPrice ?? activeBundle.price) > basePrice
+            ? Number(activeBundle.discountPrice ?? activeBundle.price)
+            : 5799;
+        kitFee = Math.max(0, bundleTotal - basePrice);
+      }
     } else if (planType === "kit") {
       basePrice = await getKitPrice();
     } else {
@@ -315,7 +352,7 @@ export const createOrderService = async (
       return { success: false, message: "Price is required for this plan" };
     }
 
-    // Validate and apply the coupon ON TOP of the base amount.
+    // Validate and apply the coupon ONLY on the course fee (never discounting the hardware kit).
     let appliedCoupon: ValidatedCoupon | null = null;
     if (couponCodeInput) {
       try {
@@ -338,12 +375,15 @@ export const createOrderService = async (
     }
 
     const derived = deriveSingleCourseOrderPricing(pricingCourse ?? { price: basePrice }, appliedCoupon);
-    const price = derived.price;
+    const price = derived.price + kitFee;
 
     // Create order with pending status
     const orderData: any = {
       userId: new mongoose.Types.ObjectId(userId),
       planType,
+      includeKit: effectiveIncludeKit,
+      kitOption: effectiveKitOption,
+      kitPrice: kitFee,
       paymentMethodId: new mongoose.Types.ObjectId(paymentMethodId),
       transactionId: transactionId.trim(),
       senderNumber: senderNumber.trim(),
@@ -361,7 +401,7 @@ export const createOrderService = async (
       orderData.comboId = new mongoose.Types.ObjectId(comboId);
     }
 
-    if ((planType === "quarterly" || planType === "kit" || planType === "combo") && deliveryAddress) {
+    if ((planType === "quarterly" || planType === "kit" || planType === "combo" || effectiveIncludeKit) && deliveryAddress) {
       orderData.deliveryAddress = deliveryAddress;
     }
 
@@ -400,7 +440,7 @@ export const createOrderService = async (
     if (derived.couponCode) {
       orderData.couponCode = derived.couponCode;
       orderData.discountAmount = derived.discountAmount;
-      orderData.originalPrice = derived.originalPrice;
+      orderData.originalPrice = derived.originalPrice + kitFee;
     }
 
     const order = await Order.create(orderData);

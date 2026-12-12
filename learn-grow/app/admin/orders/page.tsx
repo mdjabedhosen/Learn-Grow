@@ -50,6 +50,9 @@ interface Order {
   planType: "single" | "quarterly" | "kit" | "school" | "combo";
   courseId?: { _id: string; title: string };
   comboId?: { _id: string; name: string };
+  includeKit?: boolean;
+  kitOption?: "none" | "addon" | "bundle";
+  kitPrice?: number;
   paymentMethodId: {
     _id: string;
     name: string;
@@ -467,9 +470,20 @@ export default function OrdersAdminPage() {
                           </div>
                         </TableCell>
                         <TableCell>
-                          <Chip size="sm" variant="flat" color="primary">
-                            {PLAN_LABELS[order.planType]}
-                          </Chip>
+                          <div className="flex flex-col gap-1 items-start">
+                            <Chip size="sm" variant="flat" color="primary">
+                              {PLAN_LABELS[order.planType]}
+                            </Chip>
+                            {order.planType === "single" && order.includeKit ? (
+                              <Chip size="sm" variant="flat" color="secondary" className="text-[11px] font-bold">
+                                {order.kitOption === "bundle"
+                                  ? `Course + Kit Bundle (+৳${(order.kitPrice || 0).toLocaleString()})`
+                                  : `+ Robotics Kit (৳${(order.kitPrice || 0).toLocaleString()})`}
+                              </Chip>
+                            ) : order.planType === "single" ? (
+                              <span className="text-[11px] text-gray-500 font-medium">Course Only</span>
+                            ) : null}
+                          </div>
                         </TableCell>
                         <TableCell>
                           {order.courseId ? (
@@ -570,6 +584,11 @@ export default function OrdersAdminPage() {
                             <Chip size="sm" variant="flat" color="primary">
                               {PLAN_LABELS[order.planType]}
                             </Chip>
+                            {order.planType === "single" && order.includeKit && (
+                              <Chip size="sm" variant="flat" color="secondary" className="font-bold">
+                                {order.kitOption === "bundle" ? "Course + Kit Bundle" : `+ Robotics Kit (৳${(order.kitPrice || 0).toLocaleString()})`}
+                              </Chip>
+                            )}
                             <Chip
                               color={STATUS_COLOR_MAP[order.paymentStatus]}
                               variant="solid"
@@ -750,7 +769,24 @@ export default function OrdersAdminPage() {
                       </h3>
                       <div className="space-y-2 text-sm">
                         <div><span className="text-gray-600">Order ID:</span> <code className="ml-1 bg-white px-2 py-1 rounded text-xs">{selectedOrder._id.slice(-8)}</code></div>
-                        <div className="flex items-center gap-1"><span className="text-gray-600">Plan:</span> <Chip size="sm" color="primary" variant="flat" className="ml-1">{PLAN_LABELS[selectedOrder.planType]}</Chip></div>
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span className="text-gray-600">Plan:</span>
+                          <Chip size="sm" color="primary" variant="flat" className="ml-1">{PLAN_LABELS[selectedOrder.planType]}</Chip>
+                          {selectedOrder.planType === "single" && (
+                            <Chip
+                              size="sm"
+                              color={selectedOrder.includeKit ? "secondary" : "default"}
+                              variant="flat"
+                              className="ml-1 font-semibold"
+                            >
+                              {selectedOrder.includeKit
+                                ? selectedOrder.kitOption === "bundle"
+                                  ? `Course + Kit Bundle (+৳${(selectedOrder.kitPrice || 0).toLocaleString()})`
+                                  : `Course + Robotics Kit (+৳${(selectedOrder.kitPrice || 0).toLocaleString()})`
+                                : "Course Only"}
+                            </Chip>
+                          )}
+                        </div>
                         <div><span className="text-gray-600">Price:</span> <span className="ml-1 font-bold text-primary">৳{(selectedOrder.price || 0).toLocaleString()}</span></div>
                         <div><span className="text-gray-600">Date:</span> <span className="ml-1">{new Date(selectedOrder.createdAt).toLocaleDateString()}</span> <span className="text-xs text-gray-500">({new Date(selectedOrder.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})</span></div>
                       </div>
@@ -846,8 +882,8 @@ export default function OrdersAdminPage() {
                       </div>
                     )}
 
-                    {/* Delivery Address - Show for Kit and Quarterly */}
-                    {selectedOrder.deliveryAddress && (selectedOrder.planType === "kit" || selectedOrder.planType === "quarterly") && (
+                    {/* Delivery Address - Show for Kit, Quarterly, Combo, and Course + Kit Add-on */}
+                    {selectedOrder.deliveryAddress && (selectedOrder.includeKit || selectedOrder.planType === "kit" || selectedOrder.planType === "quarterly" || selectedOrder.planType === "combo") && (
                       <div className="bg-gradient-to-br from-amber-50 to-orange-50 p-4 rounded-lg border border-amber-200">
                         <h3 className="font-semibold mb-3 text-sm flex items-center gap-2">
                           Delivery Address

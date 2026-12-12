@@ -92,7 +92,11 @@ const start = async () => {
     void verifyGoogleOauthSetup();
 
     await connectDB();
-    await ensureAdminUsers();
+    if (process.env.RUN_BOOT_SEEDERS === "true") {
+      await ensureAdminUsers();
+    } else {
+      console.log("[startup] Automatic DB boot seeder disabled (set RUN_BOOT_SEEDERS=true only for initial seeding) — preserving all live DB data.");
+    }
     const app = createApp();
     app.listen(config.PORT, () => {
     });
