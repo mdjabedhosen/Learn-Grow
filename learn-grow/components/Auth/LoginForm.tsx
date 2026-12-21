@@ -6,6 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { toast } from "react-toastify";
 import { login, loginWithGoogle } from "@/lib/auth";
+import { resolvePostAuthRedirect, saveCheckoutSelection } from "@/lib/checkoutPersistence";
 import { FcGoogle } from "react-icons/fc";
 import {
   Mail,
@@ -119,25 +120,17 @@ export default function LoginForm() {
             : "Login successful! Redirecting..."
         );
 
-        // Check if there is a specific redirect query parameter
-        if (redirectParam && redirectParam.startsWith("/")) {
-          router.push(redirectParam);
-          return;
-        }
-
-        // Redirect based on role
+        // Check if there is a specific redirect query parameter or persisted checkout selection
         const role = result.data?.user.role;
-        if (role === "admin") {
-          router.push("/admin");
-        } else if (role === "instructor") {
-          router.push("/instructor");
-        } else if (role === "guardian") {
-          router.push("/guardian");
-        } else if (role === "student") {
-          router.push("/student");
-        } else {
-          router.push("/");
-        }
+        const defaultByRole =
+          role === "admin" ? "/admin" :
+          role === "instructor" ? "/instructor" :
+          role === "guardian" ? "/guardian" :
+          role === "student" ? "/student" : "/";
+
+        const nextUrl = resolvePostAuthRedirect(redirectParam, defaultByRole);
+        router.push(nextUrl);
+        return;
       } else {
         const errorMsg =
           (result as any).errors && (result as any).errors.length > 0
@@ -161,6 +154,16 @@ export default function LoginForm() {
 
   const handleGoogleLogin = () => {
     try {
+      if (redirectParam && redirectParam.startsWith("/checkout")) {
+        const sp = new URLSearchParams(redirectParam.split("?")[1] || "");
+        saveCheckoutSelection({
+          plan: (sp.get("plan") as any) || "single",
+          courseId: sp.get("courseId") || undefined,
+          comboId: sp.get("comboId") || undefined,
+          kit: sp.get("kit") || undefined,
+          url: redirectParam,
+        });
+      }
       loginWithGoogle();
     } catch (err: any) {
       toast.error(
@@ -396,7 +399,7 @@ export default function LoginForm() {
               <p className="text-xs sm:text-sm text-slate-600 font-medium">
                 {language === "bn" ? "অ্যাকাউন্ট নেই? " : "Don't have an account? "}
                 <Link
-                  href="/register"
+                  href={redirectParam ? `/register?redirect=${encodeURIComponent(redirectParam)}` : "/register"}
                   className="font-black text-[#3B82F6] hover:text-blue-700 hover:underline"
                 >
                   {language === "bn" ? "নতুন অ্যাকাউন্ট খুলুন" : "Create one free"}

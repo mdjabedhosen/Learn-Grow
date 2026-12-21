@@ -36,6 +36,13 @@ import {
 } from "lucide-react";
 import { useGetComboByIdQuery, useGetUserComboPurchasesQuery } from "@/redux/api/comboApi";
 import { IComboOrder } from "@/types/combo.types";
+import {
+  OFFICIAL_ROBOT_BOX_COMPONENTS,
+  ROBOT_BOX_NOTES,
+  resolveBundlePricing,
+  buildWhatsAppOrderUrl,
+} from "@/lib/roboticsKitData";
+import { saveCheckoutSelection } from "@/lib/checkoutPersistence";
 
 interface ComboDetailsProps {
   comboId: string;
@@ -107,9 +114,22 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
     );
   }
 
-  const primaryPrice = combo.discountPrice || combo.price || 5749;
-  const regularPrice = combo.price || 7499;
-  const savings = regularPrice > primaryPrice ? regularPrice - primaryPrice : 1750;
+  const bundlePriceInfo = resolveBundlePricing(combo);
+  const primaryPrice = bundlePriceInfo.effectivePrice;
+  const regularPrice = bundlePriceInfo.originalPrice;
+  const savings = bundlePriceInfo.savings;
+  const checkoutBundleUrl = `/checkout?plan=combo&comboId=${safeComboId}`;
+  const whatsappBundleUrl = buildWhatsAppOrderUrl(
+    `আমি Learn & Grow-এর "${combo.name || "Course + Robotics Kit Bundle"}" (৳${primaryPrice.toLocaleString()}) অর্ডার করতে চাই।`
+  );
+  const handleBookBundleClick = () => {
+    saveCheckoutSelection({
+      plan: "combo",
+      comboId: safeComboId,
+      url: checkoutBundleUrl,
+    });
+    router.push(checkoutBundleUrl);
+  };
 
   // Real curriculum learnings for robotics & arduino
   const learnings = [
@@ -145,19 +165,22 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
     },
   ];
 
-  // Hardware kit inventory
-  const kitItems = [
-    { name: "Arduino UNO R3 Microcontroller Board", qty: "1 Pc", icon: <Cpu className="w-4 h-4 text-cyan-600" /> },
-    { name: "Ultrasonic Distance Sensor (HC-SR04)", qty: "1 Pc", icon: <Radio className="w-4 h-4 text-blue-600" /> },
-    { name: "Micro Servo Motor (SG90)", qty: "1 Pc", icon: <RotateCw className="w-4 h-4 text-purple-600" /> },
-    { name: "400-Point Solderless Breadboard", qty: "1 Pc", icon: <Grid className="w-4 h-4 text-amber-600" /> },
-    { name: "65-Piece Multi-Color Jumper Wires", qty: "1 Set", icon: <Layers className="w-4 h-4 text-emerald-600" /> },
-    { name: "5V DC Toy Motor with Fan Blade", qty: "1 Pc", icon: <Wind className="w-4 h-4 text-teal-600" /> },
-    { name: "High-Brightness LEDs & Resistors Set", qty: "15 Pcs", icon: <Lightbulb className="w-4 h-4 text-amber-500" /> },
-    { name: "Piezo Buzzer & Push Tactile Buttons", qty: "4 Pcs", icon: <Bell className="w-4 h-4 text-rose-500" /> },
-    { name: "9V Battery Snap Connector with DC Jack", qty: "1 Pc", icon: <BatteryCharging className="w-4 h-4 text-green-600" /> },
-    { name: "High-Speed USB Programming Cable", qty: "1 Pc", icon: <Cable className="w-4 h-4 text-indigo-600" /> },
+  // Hardware kit inventory sourced from canonical Official "ROBOT BOX" Component List
+  const kitIcons = [
+    <Cpu key="brains" className="w-4 h-4 text-cyan-600" />,
+    <Lightbulb key="oled" className="w-4 h-4 text-amber-500" />,
+    <RotateCw key="motion" className="w-4 h-4 text-purple-600" />,
+    <Layers key="drive" className="w-4 h-4 text-emerald-600" />,
+    <Radio key="senses" className="w-4 h-4 text-blue-600" />,
+    <Grid key="chassis" className="w-4 h-4 text-indigo-600" />,
+    <BatteryCharging key="power" className="w-4 h-4 text-green-600" />,
   ];
+  const kitItems = OFFICIAL_ROBOT_BOX_COMPONENTS.map((item, idx) => ({
+    category: language === "bn" ? item.categoryBn : item.categoryEn,
+    name: language === "bn" ? item.specsBn : item.specsEn,
+    qty: item.qty,
+    icon: kitIcons[idx % kitIcons.length],
+  }));
 
   const resolveBannerImage = (imgUrl?: string, title?: string): string => {
     // If the image is the old Cloudinary flyer or contains old gemini link, override it
@@ -228,6 +251,9 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
                 {language === "en" ? "All-In-One STEM Bundle" : "সম্পূর্ণ অল-ইন-ওয়ান বান্ডেল"}
               </span>
 
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/20 text-blue-200 border border-blue-400/30 text-xs font-bold">
+                {language === "en" ? "Starts 10 Jan 2027 • Fri & Sat" : "ব্যাচ শুরু: ১০ জানুয়ারি ২০২৭"}
+              </span>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold">
                 <HiOutlineTruck className="text-sm" />
                 {language === "en" ? "Free Home Delivery" : "ফ্রি হোম ডেলিভারি"}
@@ -278,17 +304,24 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
                 </span>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button
-                  as={Link}
-                  href={`/checkout?plan=combo&comboId=${safeComboId}`}
+                  onPress={handleBookBundleClick}
                   className="bg-[#3B82F6] hover:bg-blue-600 text-white font-black text-sm px-7 py-3 rounded-full shadow-lg shadow-blue-500/30 hover:scale-105 transition-all"
                   size="lg"
                   isDisabled={hasPurchased}
                 >
-                  <span>{hasPurchased ? (language === "en" ? "Owned" : "কেনা হয়েছে") : (language === "en" ? "Get Bundle Access" : "বান্ডেলটি বুক করুন")}</span>
+                  <span>{hasPurchased ? (language === "en" ? "Owned" : "কেনা হয়েছে") : (language === "en" ? "Book Now" : "বান্ডেলটি বুক করুন")}</span>
                   <HiArrowRight className="text-base" />
                 </Button>
+                <a
+                  href={whatsappBundleUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs sm:text-sm shadow-lg transition-all"
+                >
+                  {language === "en" ? "Order on WhatsApp" : "WhatsApp-এ অর্ডার করুন"}
+                </a>
               </div>
             </div>
           </div>
@@ -370,7 +403,7 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
                       language === "bn" ? "font-siliguri" : ""
                     }`}
                   >
-                    {language === "en" ? "Included Robotics Hardware Kit" : "রোবটিক্স কিটে যা যা থাকছে"}
+                    {language === "en" ? 'Included Official "ROBOT BOX" Kit' : 'অন্তর্ভুক্ত অফিসিয়াল "ROBOT BOX" কিট'}
                   </h2>
                   <p className="text-xs text-gray-500">
                     {language === "en"
@@ -386,23 +419,34 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
               </span>
             </div>
 
-            {/* Hardware Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
+            {/* Hardware Grid — Official ROBOT BOX */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
               {kitItems.map((item, idx) => (
                 <div
                   key={idx}
-                  className="flex items-center justify-between p-3 rounded-xl bg-white border border-gray-100 shadow-sm"
+                  className="flex items-start justify-between gap-2.5 p-3.5 rounded-xl bg-white border border-gray-100 shadow-sm"
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-7 h-7 rounded-lg bg-gray-50 flex items-center justify-center flex-shrink-0">{item.icon}</span>
-                    <span className="text-xs sm:text-sm font-semibold text-gray-800 line-clamp-1">
-                      {item.name}
-                    </span>
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="w-7 h-7 rounded-lg bg-amber-50 flex items-center justify-center flex-shrink-0 mt-0.5">{item.icon}</span>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-black uppercase tracking-wide text-amber-800">{item.category}</p>
+                      <p className="text-xs sm:text-sm font-semibold text-gray-800 leading-snug mt-0.5">
+                        {item.name}
+                      </p>
+                    </div>
                   </div>
-                  <span className="text-xs font-bold text-gray-400 bg-gray-100 px-2 py-0.5 rounded-md">
+                  <span className="text-[11px] font-bold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-md shrink-0">
                     {item.qty}
                   </span>
                 </div>
+              ))}
+            </div>
+
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1.5 mb-4">
+              {ROBOT_BOX_NOTES.map((note, idx) => (
+                <p key={idx} className="leading-relaxed">
+                  • {language === "bn" ? note.bn : note.en}
+                </p>
               ))}
             </div>
 
@@ -468,7 +512,9 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
                       {course.title}
                     </h3>
                     <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed mb-3">
-                      {course.description ? course.description.replace(/<[^>]*>?/gm, "").slice(0, 90) : "Hands-on Junior Robotics curriculum"}...
+                      {course.description
+                        ? course.description.replace(/<[^>]*>?/gm, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim().slice(0, 90)
+                        : "Hands-on Junior Robotics curriculum"}...
                     </p>
                   </div>
 
@@ -559,8 +605,7 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
             {/* Checkout Action Button */}
             <div className="space-y-3 pt-2">
               <Button
-                as={Link}
-                href={`/checkout?plan=combo&comboId=${safeComboId}`}
+                onPress={handleBookBundleClick}
                 className="w-full py-4 rounded-full font-black text-sm sm:text-base bg-[#3B82F6] hover:bg-blue-600 text-white shadow-lg shadow-blue-500/25 transition-all hover:scale-[1.02]"
                 size="lg"
                 isDisabled={hasPurchased}
@@ -569,6 +614,15 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
                   ? language === "en" ? "Already Enrolled" : "ইতিমধ্যেই কিনেছেন"
                   : language === "en" ? "Enroll in Bundle Now" : "এখনই বান্ডেলটি বুক করুন"}
               </Button>
+
+              <a
+                href={whatsappBundleUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3 px-4 rounded-full font-extrabold text-xs sm:text-sm bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition flex items-center justify-center gap-2"
+              >
+                {language === "en" ? "Order via WhatsApp (Fast Support)" : "WhatsApp-এ অর্ডার করুন"}
+              </a>
 
               <Button
                 as={Link}
@@ -617,8 +671,7 @@ export default function ComboDetails({ comboId }: ComboDetailsProps) {
           </span>
         </div>
         <Button
-          as={Link}
-          href={`/checkout?plan=combo&comboId=${safeComboId}`}
+          onPress={handleBookBundleClick}
           className="flex-1 rounded-full font-black text-sm bg-[#3B82F6] hover:bg-blue-600 text-white shadow-md shadow-blue-500/20"
           size="md"
           isDisabled={hasPurchased}

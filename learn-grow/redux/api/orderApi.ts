@@ -1,5 +1,32 @@
 import { baseApi } from "./baseApi";
 
+export interface StudentOrderDetails {
+  studentName?: string;
+  studentAgeOrClass?: string;
+  parentPhone?: string;
+  parentEmail?: string;
+}
+
+export interface AbandonedCheckoutLead {
+  _id: string;
+  sessionKey: string;
+  phone: string;
+  name?: string;
+  email?: string;
+  studentName?: string;
+  studentAgeOrClass?: string;
+  planType: "single" | "quarterly" | "kit" | "school" | "combo";
+  courseTitle?: string;
+  comboName?: string;
+  kitOption?: "none" | "addon" | "bundle";
+  amount?: number;
+  lastStep?: string;
+  status: "abandoned" | "contacted" | "converted" | "dismissed";
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DeliveryAddress {
   name: string;
   phone: string;
@@ -45,6 +72,7 @@ export interface Order {
   paymentNote?: string;
   paymentStatus: "pending" | "approved" | "rejected";
   deliveryAddress?: DeliveryAddress;
+  studentDetails?: StudentOrderDetails;
   startDate?: string;
   endDate?: string;
   isActive: boolean;
@@ -64,6 +92,8 @@ export interface CreateOrderPayload {
   senderNumber: string;
   paymentNote?: string;
   deliveryAddress?: DeliveryAddress;
+  studentDetails?: StudentOrderDetails;
+  sessionKey?: string;
   /**
    * The price the customer is shown. NOTE: the backend does NOT trust this
    * value - it re-derives the price from the course/combo record and applies
@@ -258,6 +288,33 @@ export const orderApi = baseApi.injectEndpoints({
         `/orders/course/${courseId}/students?page=${page}&limit=${limit}`,
       providesTags: ["Order"],
     }),
+
+    getAbandonedCheckouts: builder.query<
+      {
+        success: boolean;
+        data: AbandonedCheckoutLead[];
+        pagination: { total: number; page: number; limit: number; totalPages: number };
+      },
+      { status?: string; page?: number; limit?: number } | void
+    >({
+      query: (params = {}) => ({
+        url: "/orders/abandoned",
+        params: params || {},
+      }),
+      providesTags: ["Order"],
+    }),
+
+    updateAbandonedCheckout: builder.mutation<
+      { success: boolean; data: AbandonedCheckoutLead },
+      { id: string; status?: "abandoned" | "contacted" | "converted" | "dismissed"; notes?: string }
+    >({
+      query: ({ id, ...body }) => ({
+        url: `/orders/abandoned/${id}`,
+        method: "PATCH",
+        body,
+      }),
+      invalidatesTags: ["Order"],
+    }),
   }),
 });
 
@@ -273,4 +330,6 @@ export const {
   useGetUserPurchasedCoursesQuery,
   useGetEnrolledStudentsQuery,
   useGetStudentOrdersQuery,
+  useGetAbandonedCheckoutsQuery,
+  useUpdateAbandonedCheckoutMutation,
 } = orderApi;

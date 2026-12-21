@@ -53,10 +53,10 @@ const goalsData = {
       },
     ],
     stats: [
-      { num: "500+", label: "শিক্ষার্থী" },
-      { num: "20+", label: "কোর্স" },
-      { num: "10+", label: "বিশেষজ্ঞ শিক্ষক" },
-      { num: "98%", label: "সন্তুষ্টি রেট" },
+      { num: "২টি", label: "লাইভ কোর্স" },
+      { num: "২৪০+", label: "ট্রায়াল শিক্ষার্থী" },
+      { num: "১০+", label: "বিশেষজ্ঞ শিক্ষক" },
+      { num: "১০০%", label: "লাইভ মেন্টরিং" },
     ],
   },
   en: {
@@ -106,10 +106,10 @@ const goalsData = {
       },
     ],
     stats: [
-      { num: "500+", label: "Students" },
-      { num: "20+", label: "Courses" },
+      { num: "2", label: "Live Courses" },
+      { num: "240+", label: "Trial Signups" },
       { num: "10+", label: "Expert Mentors" },
-      { num: "98%", label: "Satisfaction Rate" },
+      { num: "100%", label: "Live Mentoring" },
     ],
   },
 };

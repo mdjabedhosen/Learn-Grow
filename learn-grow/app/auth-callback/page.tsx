@@ -4,6 +4,7 @@ import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Spinner } from "@nextui-org/react";
 import { handleOAuthCallback } from "@/lib/auth";
+import { resolvePostAuthRedirect } from "@/lib/checkoutPersistence";
 import { toast } from "react-toastify";
 
 function AuthCallbackContent() {
@@ -17,9 +18,12 @@ function AuthCallbackContent() {
         const success = handleOAuthCallback(searchParams);
 
         if (success) {
-          const role = searchParams.get("role");
           const redirect = searchParams.get("redirect");
-          const redirectUrl = redirect || "/student"; // Default to /student
+          const fallbackUrl = redirect || "/student";
+          const redirectUrl = resolvePostAuthRedirect(
+            redirect && redirect !== "/student" ? redirect : null,
+            fallbackUrl
+          );
           
           // Small delay to ensure user data is saved
           await new Promise(resolve => setTimeout(resolve, 500));

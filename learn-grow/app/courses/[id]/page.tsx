@@ -1,14 +1,22 @@
 import CourseDetails from "@/components/courses/CourseDetails";
 import { Metadata } from "next";
-
-interface Props {
-    params: {
-        id: string;
-    };
-}
-
-// Dynamic/SSR route - not using static generation since courses come from API
+import { normalizeApiBaseUrl } from "@/config/apiConfig";
 import { courses, findCourseDetail } from "@/lib/coursesData";
+
+async function fetchInitialCourse(idOrSlug: string) {
+  try {
+    const apiBase = normalizeApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
+    const res = await fetch(`${apiBase}/course/get-course/${encodeURIComponent(idOrSlug)}`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.data || null;
+  } catch {
+    return null;
+  }
+}
 
 export async function generateMetadata(props: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const params = await props.params;
@@ -88,13 +96,18 @@ export const dynamic = 'force-dynamic';
 
 export default async function CourseDetailsPage(props: { params: Promise<{ id: string }> }) {
     const params = await props.params;
-    const course = findCourseDetail(params.id);
+    const [course, initialCourse] = await Promise.all([
+      Promise.resolve(findCourseDetail(params.id)),
+      fetchInitialCourse(params.id),
+    ]);
+
+    const effectiveOfferPrice = initialCourse?.discountPrice ?? initialCourse?.price ?? 2099;
 
     // Generate JSON-LD structured data for the course
     const jsonLd = course ? {
       "@context": "https://schema.org",
       "@type": "Course",
-      "name": course.en?.title || "STEM Course",
+      "name": initialCourse?.title || course.en?.title || "STEM Course",
       "description": course.en?.overview || "",
       "provider": {
         "@type": "EducationalOrganization",
@@ -110,7 +123,7 @@ export default async function CourseDetailsPage(props: { params: Promise<{ id: s
       },
       "offers": {
         "@type": "Offer",
-        "price": "2999",
+        "price": String(effectiveOfferPrice),
         "priceCurrency": "BDT",
         "availability": "https://schema.org/InStock",
         "url": `https://learnandgrow.io/courses/${params.id}`
@@ -125,7 +138,7 @@ export default async function CourseDetailsPage(props: { params: Promise<{ id: s
             dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
           />
         )}
-        <CourseDetails courseId={params.id} />
+        <CourseDetails courseId={params.id} initialCourse={initialCourse} />
       </>
     );
 }

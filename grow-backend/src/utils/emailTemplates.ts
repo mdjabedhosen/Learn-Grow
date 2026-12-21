@@ -14,6 +14,8 @@ const BG_LIGHT = "#f9fafb"; // Very Light Gray
 interface OrderDetails {
   orderId: string;
   studentName: string;
+  studentAgeOrClass?: string;
+  parentPhone?: string;
   studentEmail: string;
   planType: "single" | "quarterly" | "kit" | "premium";
   courseTitle?: string;
@@ -188,6 +190,26 @@ export const getOrderConfirmationEmail = (order: OrderDetails) => `
               <td style="padding: 8px 0; color: ${TEXT_LIGHT}; border-bottom: 1px solid #e5e7eb;">Plan Type:</td>
               <td style="padding: 8px 0; color: ${TEXT_DARK}; font-weight: 600; border-bottom: 1px solid #e5e7eb; text-align: right;">${order.planType.toUpperCase()}</td>
             </tr>
+            ${
+              order.studentName
+                ? `
+            <tr>
+              <td style="padding: 8px 0; color: ${TEXT_LIGHT}; border-bottom: 1px solid #e5e7eb;">Student:</td>
+              <td style="padding: 8px 0; color: ${TEXT_DARK}; font-weight: 600; border-bottom: 1px solid #e5e7eb; text-align: right;">${order.studentName}${order.studentAgeOrClass ? ` (${order.studentAgeOrClass})` : ""}</td>
+            </tr>
+            `
+                : ""
+            }
+            ${
+              order.parentPhone
+                ? `
+            <tr>
+              <td style="padding: 8px 0; color: ${TEXT_LIGHT}; border-bottom: 1px solid #e5e7eb;">Parent Phone:</td>
+              <td style="padding: 8px 0; color: ${TEXT_DARK}; font-weight: 600; border-bottom: 1px solid #e5e7eb; text-align: right;">${order.parentPhone}</td>
+            </tr>
+            `
+                : ""
+            }
             ${
               order.courseTitle
                 ? `

@@ -34,6 +34,12 @@ export interface IOrder extends Document {
     city: string;
     postalCode: string;
   };
+  studentDetails?: {
+    studentName: string;
+    studentAgeOrClass: string;
+    parentPhone: string;
+    parentEmail?: string;
+  };
   startDate?: Date;
   endDate?: Date;
   isActive: boolean;
@@ -144,6 +150,12 @@ const orderSchema = new Schema<IOrder>(
       fullAddress: { type: String, trim: true },
       city: { type: String, trim: true },
       postalCode: { type: String, trim: true },
+    },
+    studentDetails: {
+      studentName: { type: String, trim: true, default: "" },
+      studentAgeOrClass: { type: String, trim: true, default: "" },
+      parentPhone: { type: String, trim: true, default: "" },
+      parentEmail: { type: String, trim: true, lowercase: true, default: "" },
     },
     startDate: {
       type: Date,

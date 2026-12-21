@@ -2,6 +2,10 @@ import express from "express";
 import multer from "multer";
 import {
   createOrder,
+  createExpressOrder,
+  captureAbandonedCheckout,
+  listAbandonedCheckouts,
+  updateAbandonedCheckout,
   getAllOrders,
   getOrderById,
   getUserOrders,
@@ -20,7 +24,8 @@ import {
     deleteOrder,
   uploadPaymentScreenshot,
 } from "../controller/order.controller";
-import { requireAuth, requireRoles } from "../../../middleware/auth";
+import { requireAuth, requireRoles, optionalAuth } from "../../../middleware/auth";
+import { authRateLimiter } from "../../../middleware/security.middleware";
 import { validateGuardianStudentAccess } from "../../../middleware/guardian-validation";
 import { publicErrorMessage, publicErrorStatus } from "@/utils/publicError";
 
@@ -31,8 +36,11 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit for screenshots
 });
 
-// Student routes (require authentication)
+// Student & One-step Express routes
 router.post("/", requireAuth, createOrder);
+router.post("/express", authRateLimiter, optionalAuth, createExpressOrder);
+router.post("/express/upload-screenshot", authRateLimiter, optionalAuth, upload.single("screenshot"), uploadPaymentScreenshot);
+router.post("/abandoned", authRateLimiter, captureAbandonedCheckout);
 router.post("/upload-screenshot", requireAuth, upload.single("screenshot"), uploadPaymentScreenshot);
 router.get("/my", requireAuth, getUserOrders);
 router.get("/subscription/check", requireAuth, checkActiveSubscription);
@@ -97,6 +105,8 @@ router.get("/guardian/children", requireAuth, async (req, res) => {
 });
 
 // Admin routes
+router.get("/abandoned", requireAuth, requireRoles("admin", "manager"), listAbandonedCheckouts);
+router.patch("/abandoned/:id", requireAuth, requireRoles("admin", "manager"), updateAbandonedCheckout);
 router.get("/", requireAuth, requireRoles("admin", "manager"), getAllOrders);
 router.get("/:id", requireAuth, requireRoles("admin", "manager"), getOrderById);
 router.patch("/:id/approve", requireAuth, requireRoles("admin", "manager"), approveOrder);

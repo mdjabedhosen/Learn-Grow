@@ -1,7 +1,12 @@
 import { Request, Response } from "express";
+import crypto from "crypto";
+import bcrypt from "bcryptjs";
 import { Order } from "../model/order.model";
+import { AbandonedCheckout } from "../model/abandonedCheckout.model";
 import { PaymentMethod } from "../../payment/model/payment-method.model";
+import { User } from "../../user/model/user.model";
 import { isBankTransferName } from "../service/order.service";
+import { generateTokens } from "@/utils/jwt";
 import mongoose from "mongoose";
 import nodemailer from "nodemailer";
 import jwt from "jsonwebtoken";
@@ -43,7 +48,7 @@ export const uploadPaymentScreenshot = async (req: RequestWithFile, res: Respons
 
     const { url } = await uploadToCloudinary(
       req.file.buffer,
-      `payment-screenshot-${req.userId}-${Date.now()}`,
+      `payment-screenshot-${req.userId || "guest"}-${Date.now()}`,
       "payments/screenshots"
     );
 
@@ -57,7 +62,84 @@ export const uploadPaymentScreenshot = async (req: RequestWithFile, res: Respons
   }
 };
 
-// Create new order
+const validateOrderRequestBody = async (body: any): Promise<string | null> => {
+  const {
+    planType,
+    paymentMethodId,
+    transactionId,
+    senderNumber,
+    senderBankDetails,
+    paymentScreenshot,
+  } = body;
+  const allowedPlans = ["single", "quarterly", "kit", "combo"];
+
+  if (!planType || !paymentMethodId) {
+    return "Missing required fields: planType, paymentMethodId";
+  }
+
+  const method = await PaymentMethod.findById(paymentMethodId).lean();
+  const isBankTransfer = isBankTransferName(method?.name);
+
+  if (isBankTransfer) {
+    const bank = senderBankDetails || {};
+    const accountName = (bank.accountName || "").toString().trim();
+    const accountNumber = (bank.accountNumber || "").toString().trim();
+    const bankName = (bank.bankName || "").toString().trim();
+    const branchName = (bank.branchName || "").toString().trim();
+
+    if (!accountName || !accountNumber || !bankName) {
+      return "Account name, account number and bank name are required for a bank transfer";
+    }
+    for (const [label, value] of [
+      ["account name", accountName],
+      ["account number", accountNumber],
+      ["bank name", bankName],
+      ["branch name", branchName],
+    ] as const) {
+      if (value.length > 200) {
+        return `The ${label} is too long`;
+      }
+    }
+  } else {
+    if (!senderNumber || !transactionId || !transactionId.toString().trim()) {
+      return "Missing required fields: senderNumber and transactionId are required for mobile wallet payments";
+    }
+  }
+
+  if (paymentScreenshot !== undefined && paymentScreenshot !== null && paymentScreenshot !== "") {
+    if (typeof paymentScreenshot !== "string" || !/^https?:\/\/\S+$/i.test(paymentScreenshot.trim())) {
+      return "paymentScreenshot must be a valid image URL";
+    }
+    if (paymentScreenshot.length > 2000) {
+      return "paymentScreenshot URL is too long";
+    }
+  }
+
+  if (!allowedPlans.includes(planType)) {
+    return "Invalid plan type";
+  }
+
+  if (planType === "single" && !body.courseId) {
+    return "courseId is required for single course purchases";
+  }
+
+  if (planType === "combo" && !body.comboId) {
+    return "comboId is required for combo purchases";
+  }
+
+  const includesRoboticsKit =
+    body.includeKit === true ||
+    body.kitOption === "addon" ||
+    body.kitOption === "bundle";
+
+  if ((planType === "quarterly" || planType === "kit" || includesRoboticsKit) && !body.deliveryAddress) {
+    return "Delivery address is required for orders with a physical kit";
+  }
+
+  return null;
+};
+
+// Create new order (authenticated)
 export const createOrder = async (req: Request, res: Response) => {
   try {
     const userId = req.userId;
@@ -66,115 +148,9 @@ export const createOrder = async (req: Request, res: Response) => {
       return res.status(401).json({ success: false, message: "Unauthorized - Please login" });
     }
 
-    // Validate required fields
-    const {
-      planType,
-      paymentMethodId,
-      transactionId,
-      senderNumber,
-      senderBankDetails,
-      paymentScreenshot,
-    } = req.body;
-    const allowedPlans = ["single", "quarterly", "kit", "combo"];
-
-    if (!planType || !paymentMethodId) {
-      return res.status(400).json({
-        success: false,
-        message: "Missing required fields: planType, paymentMethodId",
-      });
-    }
-
-    // A bank transfer is paid from a bank account, so the customer fills in
-    // the four account fields instead of a mobile sender number. Which set
-    // of fields is required depends on the method.
-    const method = await PaymentMethod.findById(paymentMethodId).lean();
-    const isBankTransfer = isBankTransferName(method?.name);
-
-    if (isBankTransfer) {
-      const bank = senderBankDetails || {};
-      const accountName = (bank.accountName || "").toString().trim();
-      const accountNumber = (bank.accountNumber || "").toString().trim();
-      const bankName = (bank.bankName || "").toString().trim();
-      const branchName = (bank.branchName || "").toString().trim();
-
-      if (!accountName || !accountNumber || !bankName) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Account name, account number and bank name are required for a bank transfer",
-        });
-      }
-      for (const [label, value] of [
-        ["account name", accountName],
-        ["account number", accountNumber],
-        ["bank name", bankName],
-        ["branch name", branchName],
-      ] as const) {
-        if (value.length > 200) {
-          return res.status(400).json({
-            success: false,
-            message: `The ${label} is too long`,
-          });
-        }
-      }
-    } else {
-      // For mobile wallets (bKash, Nagad, etc.), both senderNumber and transactionId are mandatory
-      if (!senderNumber || !transactionId || !transactionId.toString().trim()) {
-        return res.status(400).json({
-          success: false,
-          message:
-            "Missing required fields: senderNumber and transactionId are required for mobile wallet payments",
-        });
-      }
-    }
-
-    // The payment screenshot is a Cloudinary URL uploaded by the checkout
-    // page. Validate the shape so nothing else can be stored in the field.
-    if (paymentScreenshot !== undefined) {
-      if (typeof paymentScreenshot !== "string" || !/^https?:\/\/\S+$/i.test(paymentScreenshot.trim())) {
-        return res.status(400).json({
-          success: false,
-          message: "paymentScreenshot must be a valid image URL",
-        });
-      }
-      if (paymentScreenshot.length > 2000) {
-        return res.status(400).json({
-          success: false,
-          message: "paymentScreenshot URL is too long",
-        });
-      }
-    }
-
-    if (!allowedPlans.includes(planType)) {
-      return res.status(400).json({ success: false, message: "Invalid plan type" });
-    }
-
-    // Validate courseId for single course purchases
-    if (planType === "single" && !req.body.courseId) {
-      return res.status(400).json({ 
-        success: false, 
-        message: "courseId is required for single course purchases" 
-      });
-    }
-
-    if (planType === "combo" && !req.body.comboId) {
-      return res.status(400).json({ 
-        success: false, 
-        message: "comboId is required for combo purchases" 
-      });
-    }
-
-    // Validate delivery address for quarterly, kit, or single course with robotics kit add-on
-    const includesRoboticsKit =
-      req.body.includeKit === true ||
-      req.body.kitOption === "addon" ||
-      req.body.kitOption === "bundle";
-
-    if ((planType === "quarterly" || planType === "kit" || includesRoboticsKit) && !req.body.deliveryAddress) {
-      return res.status(400).json({ 
-        success: false, 
-        message: "Delivery address is required for orders with a physical kit" 
-      });
+    const validationError = await validateOrderRequestBody(req.body);
+    if (validationError) {
+      return res.status(400).json({ success: false, message: validationError });
     }
 
     const result = await createOrderService(userId, req.body);
@@ -213,6 +189,123 @@ export const createOrder = async (req: Request, res: Response) => {
       success: false, 
       message: "Failed to create order", 
       error: publicErrorMessage(error) 
+    });
+  }
+};
+
+// One-step express / guest checkout (works logged-in OR for new/guest parents without leaving checkout)
+export const createExpressOrder = async (req: Request, res: Response) => {
+  try {
+    const validationError = await validateOrderRequestBody(req.body);
+    if (validationError) {
+      return res.status(400).json({ success: false, message: validationError });
+    }
+
+    let userId = req.userId;
+    let newUserSession: { accessToken: string; refreshToken: string; user: any } | null = null;
+
+    if (!userId) {
+      const details = req.body.studentDetails || {};
+      const studentName = (details.studentName || req.body.deliveryAddress?.name || "").toString().trim();
+      const parentPhone = (details.parentPhone || req.body.deliveryAddress?.phone || req.body.senderNumber || "").toString().trim();
+      const parentEmail = (details.parentEmail || "").toString().trim().toLowerCase();
+
+      if (!studentName || studentName.length < 2) {
+        return res.status(400).json({
+          success: false,
+          message: "Student name is required for express checkout",
+        });
+      }
+      if (!parentPhone || parentPhone.replace(/\D/g, "").length < 10) {
+        return res.status(400).json({
+          success: false,
+          message: "Valid parent mobile number (at least 10 digits) is required",
+        });
+      }
+
+      const normalizedEmail = parentEmail || undefined;
+      let existingUser: any = null;
+      if (normalizedEmail) {
+        existingUser = await User.findOne({ email: normalizedEmail });
+      }
+      if (!existingUser) {
+        existingUser = await User.findOne({ phone: parentPhone });
+      }
+
+      if (existingUser) {
+        if (existingUser.role !== "student") {
+          return res.status(403).json({
+            success: false,
+            message: "This phone/email belongs to a staff/instructor account. Please use a student phone or sign in.",
+          });
+        }
+        // Attach the pending manual order without exposing an existing account's auth session
+        userId = existingUser._id.toString();
+      } else {
+        const randomPassword = crypto.randomBytes(24).toString("hex");
+        const hashedPassword = await bcrypt.hash(randomPassword, 10);
+        const created = await User.create({
+          name: studentName,
+          phone: parentPhone,
+          ...(normalizedEmail ? { email: normalizedEmail } : {}),
+          password: hashedPassword,
+          role: "student",
+          isVerified: true,
+          isApproved: true,
+        });
+        userId = created._id.toString();
+        const tokens = generateTokens(userId, "student");
+        await User.findByIdAndUpdate(created._id, { refreshToken: tokens.refreshToken });
+        newUserSession = {
+          accessToken: tokens.accessToken,
+          refreshToken: tokens.refreshToken,
+          user: {
+            id: userId,
+            _id: userId,
+            name: created.name,
+            email: created.email || "",
+            phone: created.phone || "",
+            role: created.role,
+          },
+        };
+      }
+    }
+
+    const result = await createOrderService(userId!, req.body);
+    if (!result.success) {
+      return res.status(400).json({
+        success: false,
+        message: result.message,
+      });
+    }
+
+    if (result.data) {
+      const order = result.data as any;
+      TrackingService.trackPurchase({
+        orderId: order._id?.toString(),
+        totalAmount: order.price || 0,
+        currency: "BDT",
+        courseName: order.courseId?.title || order.comboId?.name || order.planType,
+        courseId: order.courseId?._id?.toString() || order.comboId?._id?.toString(),
+        userEmail: order.userId?.email || req.body.studentDetails?.parentEmail,
+        userPhone: order.senderNumber || req.body.studentDetails?.parentPhone || order.userId?.phone,
+        userName: req.body.studentDetails?.studentName || order.userId?.name,
+        userId,
+        req,
+      }).catch(() => {});
+    }
+
+    return res.status(201).json({
+      success: true,
+      message: "অর্ডার সফলভাবে তৈরি হয়েছে! প্রশাসকের অনুমোদনের অপেক্ষায়। | Order created successfully! Waiting for admin approval.",
+      data: result.data,
+      session: newUserSession,
+    });
+  } catch (error: any) {
+    res.status(publicErrorStatus(error)).json({
+      success: false,
+      message: "Failed to create express order",
+      error: publicErrorMessage(error),
     });
   }
 };
@@ -1274,6 +1367,117 @@ export const getUserCourseAccess = async (req: Request, res: Response) => {
     return res.status(publicErrorStatus(error)).json({
       success: false,
       message: "Failed to fetch user course access",
+      error: publicErrorMessage(error),
+    });
+  }
+};
+
+// Capture phone/WhatsApp at checkout start for abandoned checkout rescue calls
+export const captureAbandonedCheckout = async (req: Request, res: Response) => {
+  try {
+    const phone = (req.body.phone || "").toString().trim();
+    const sessionKey = (req.body.sessionKey || "").toString().trim();
+    if (!phone || phone.replace(/\D/g, "").length < 8) {
+      return res.status(400).json({ success: false, message: "Valid phone number is required" });
+    }
+
+    const effectiveKey = sessionKey || `phone-${phone.replace(/\D/g, "")}`;
+    const updateDoc: any = {
+      sessionKey: effectiveKey,
+      phone: phone.slice(0, 40),
+      name: (req.body.name || "").toString().trim().slice(0, 120),
+      email: (req.body.email || "").toString().trim().toLowerCase().slice(0, 160),
+      studentName: (req.body.studentName || "").toString().trim().slice(0, 120),
+      studentAgeOrClass: (req.body.studentAgeOrClass || "").toString().trim().slice(0, 80),
+      planType: ["single", "quarterly", "kit", "school", "combo"].includes(req.body.planType) ? req.body.planType : "single",
+      courseTitle: (req.body.courseTitle || "").toString().trim().slice(0, 200),
+      comboName: (req.body.comboName || "").toString().trim().slice(0, 200),
+      kitOption: ["none", "addon", "bundle"].includes(req.body.kitOption) ? req.body.kitOption : "none",
+      amount: Math.max(0, Number(req.body.amount) || 0),
+      lastStep: (req.body.lastStep || "contact_entered").toString().trim().slice(0, 60),
+    };
+
+    if (req.body.courseId && mongoose.Types.ObjectId.isValid(req.body.courseId)) {
+      updateDoc.courseId = new mongoose.Types.ObjectId(req.body.courseId);
+    }
+    if (req.body.comboId && mongoose.Types.ObjectId.isValid(req.body.comboId)) {
+      updateDoc.comboId = new mongoose.Types.ObjectId(req.body.comboId);
+    }
+
+    const lead = await AbandonedCheckout.findOneAndUpdate(
+      { sessionKey: effectiveKey, status: { $ne: "converted" } },
+      { $set: updateDoc, $setOnInsert: { status: "abandoned" } },
+      { upsert: true, new: true }
+    );
+
+    return res.status(200).json({ success: true, data: lead });
+  } catch (error: any) {
+    return res.status(publicErrorStatus(error)).json({
+      success: false,
+      message: "Failed to capture checkout lead",
+      error: publicErrorMessage(error),
+    });
+  }
+};
+
+// List abandoned checkouts for Admin rescue call queue
+export const listAbandonedCheckouts = async (req: Request, res: Response) => {
+  try {
+    const status = req.query.status as string | undefined;
+    const query: any = {};
+    if (status && status !== "all") {
+      query.status = status;
+    }
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+    const skip = (page - 1) * limit;
+
+    const [items, total] = await Promise.all([
+      AbandonedCheckout.find(query).sort({ updatedAt: -1 }).skip(skip).limit(limit).lean(),
+      AbandonedCheckout.countDocuments(query),
+    ]);
+
+    return res.json({
+      success: true,
+      data: items,
+      pagination: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    });
+  } catch (error: any) {
+    return res.status(publicErrorStatus(error)).json({
+      success: false,
+      message: "Failed to load abandoned checkouts",
+      error: publicErrorMessage(error),
+    });
+  }
+};
+
+// Update abandoned checkout status / notes (Admin & Manager)
+export const updateAbandonedCheckout = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid record ID" });
+    }
+
+    const updates: any = {};
+    if (req.body.status && ["abandoned", "contacted", "converted", "dismissed"].includes(req.body.status)) {
+      updates.status = req.body.status;
+    }
+    if (typeof req.body.notes === "string") {
+      updates.notes = req.body.notes.trim().slice(0, 500);
+    }
+
+    const updated = await AbandonedCheckout.findByIdAndUpdate(id, { $set: updates }, { new: true });
+    if (!updated) {
+      return res.status(404).json({ success: false, message: "Record not found" });
+    }
+
+    return res.json({ success: true, data: updated });
+  } catch (error: any) {
+    return res.status(publicErrorStatus(error)).json({
+      success: false,
+      message: "Failed to update record",
       error: publicErrorMessage(error),
     });
   }

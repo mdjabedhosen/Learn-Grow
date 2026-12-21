@@ -6,6 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { toast } from "react-toastify";
 import { sendOTP, verifyOTP, register, loginWithGoogle } from "@/lib/auth";
+import { resolvePostAuthRedirect } from "@/lib/checkoutPersistence";
 import { FcGoogle } from "react-icons/fc";
 import {
   Mail,
@@ -43,6 +44,14 @@ export default function RegistrationForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [language, setLanguage] = useState<"bn" | "en">("bn");
+  const [redirectParam, setRedirectParam] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const rp = new URLSearchParams(window.location.search).get("redirect");
+      if (rp) setRedirectParam(rp);
+    }
+  }, []);
 
   // Sync language with Navbar
   useEffect(() => {
@@ -199,10 +208,10 @@ export default function RegistrationForm() {
       if (result.success) {
         toast.success(
           language === "bn"
-            ? "রেজিস্ট্রেশন সফল হয়েছে! ড্যাশবোর্ডে নিয়ে যাওয়া হচ্ছে..."
+            ? "রেজিস্ট্রেশন সফল হয়েছে! এগিয়ে নিয়ে যাওয়া হচ্ছে..."
             : "Registration successful! Redirecting..."
         );
-        router.push("/student");
+        router.push(resolvePostAuthRedirect(redirectParam, "/student"));
       } else {
         setError(result.message);
         toast.error(result.message);
@@ -630,7 +639,7 @@ export default function RegistrationForm() {
               <p className="text-xs sm:text-sm text-slate-600 font-medium">
                 {language === "bn" ? "ইতিমধ্যে অ্যাকাউন্ট আছে? " : "Already have an account? "}
                 <Link
-                  href="/login"
+                  href={redirectParam ? `/login?redirect=${encodeURIComponent(redirectParam)}` : "/login"}
                   className="font-black text-[#3B82F6] hover:text-blue-700 hover:underline"
                 >
                   {language === "bn" ? "লগইন করুন" : "Sign in here"}

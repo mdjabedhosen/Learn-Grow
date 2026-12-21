@@ -6,6 +6,7 @@ import axios from "axios";
 import { Button, Card, CardBody, CardHeader, Input, Spinner } from "@nextui-org/react";
 import { toast } from "react-toastify";
 import { API_CONFIG } from "@/config/apiConfig";
+import { resolvePostAuthRedirect } from "@/lib/checkoutPersistence";
 
 function SelectRoleContent() {
   const router = useRouter();
@@ -55,8 +56,8 @@ function SelectRoleContent() {
         localStorage.setItem("userRole", user.role || "student");
         window.dispatchEvent(new Event("auth-change"));
 
-        toast.success("You're all set! Redirecting to dashboard...");
-        router.push("/student");
+        toast.success("You're all set! Redirecting...");
+        router.push(resolvePostAuthRedirect(null, "/student"));
       } else {
         setError(response.data.message || "Failed to complete setup.");
         toast.error(response.data.message || "Failed to complete setup.");

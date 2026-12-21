@@ -76,8 +76,10 @@ const sendOrderEmail = async (order: any) => {
     // Prepare order details for templates
     const orderDetails = {
       orderId: String(order._id),
-      studentName: user.name || "Student",
-      studentEmail: user.email || "",
+      studentName: order.studentDetails?.studentName || user.name || "Student",
+      studentAgeOrClass: order.studentDetails?.studentAgeOrClass || "",
+      parentPhone: order.studentDetails?.parentPhone || user.phone || order.senderNumber || "",
+      studentEmail: user.email || order.studentDetails?.parentEmail || "",
       planType: order.planType,
       courseTitle: course.title || undefined,
       includeKit: Boolean(order.includeKit),
@@ -200,6 +202,14 @@ export const createOrderService = async (
       city: string;
       postalCode: string;
     };
+    studentDetails?: {
+      studentName?: string;
+      studentAgeOrClass?: string;
+      parentPhone?: string;
+      parentEmail?: string;
+    };
+    sessionKey?: string;
+    couponCode?: string;
   }
 ) => {
   try {
@@ -228,6 +238,8 @@ export const createOrderService = async (
       paymentScreenshot,
       paymentNote,
       deliveryAddress,
+      studentDetails,
+      sessionKey,
     } = data;
 
     let combo: any = null;
@@ -405,6 +417,15 @@ export const createOrderService = async (
       orderData.deliveryAddress = deliveryAddress;
     }
 
+    if (studentDetails && (studentDetails.studentName || studentDetails.studentAgeOrClass || studentDetails.parentPhone)) {
+      orderData.studentDetails = {
+        studentName: (studentDetails.studentName || user.name || "").trim().slice(0, 120),
+        studentAgeOrClass: (studentDetails.studentAgeOrClass || "").trim().slice(0, 80),
+        parentPhone: (studentDetails.parentPhone || user.phone || senderNumber || "").trim().slice(0, 40),
+        parentEmail: (studentDetails.parentEmail || user.email || "").trim().toLowerCase().slice(0, 160),
+      };
+    }
+
     // Bank transfer only: the account the customer paid FROM. The admin
     // matches it against the bank statement, so it is only kept for a
     // method that really is a bank transfer.
@@ -446,12 +467,33 @@ export const createOrderService = async (
     const order = await Order.create(orderData);
     const createdOrder = Array.isArray(order) ? order[0] : order;
 
+    // Mark any abandoned checkout record for this sessionKey or parent phone as converted
+    try {
+      const { AbandonedCheckout } = await import("../model/abandonedCheckout.model.js");
+      const phones = [
+        studentDetails?.parentPhone?.trim(),
+        user.phone?.trim(),
+        senderNumber?.trim(),
+      ].filter(Boolean);
+      const matchOr: any[] = [];
+      if (sessionKey) matchOr.push({ sessionKey: sessionKey.trim() });
+      if (phones.length > 0) matchOr.push({ phone: { $in: phones } });
+      if (matchOr.length > 0) {
+        await AbandonedCheckout.updateMany(
+          { status: { $in: ["abandoned", "contacted"] }, $or: matchOr },
+          { $set: { status: "converted" } }
+        );
+      }
+    } catch {
+      // Non-critical rescue conversion sync
+    }
+
     // Populate the order before returning
     const populatedOrder = await Order.findById(createdOrder._id)
       .populate("courseId", "title thumbnail")
       .populate("comboId", "name duration")
       .populate("paymentMethodId", "name accountNumber accountName bankName branchName routingNumber swiftCode paymentNote")
-      .populate("userId", "name email");
+      .populate("userId", "name email phone");
 
     await sendOrderEmail(populatedOrder);
 

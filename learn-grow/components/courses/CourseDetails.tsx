@@ -23,6 +23,15 @@ import CourseModules from "@/components/course/CourseModules";
 import UnifiedAssessmentView from "@/components/assessment/UnifiedAssessmentView";
 import { openTrialModal } from "@/components/TrialBookingModal";
 import { findCourseDetail, getCourseSlug } from "@/lib/coursesData";
+import { saveCheckoutSelection } from "@/lib/checkoutPersistence";
+import {
+    PRICING_DEFAULTS,
+    OFFICIAL_ROBOT_BOX_COMPONENTS,
+    ROBOT_BOX_NOTES,
+    resolveCourseBatchInfo,
+    resolveBundlePricing,
+    buildWhatsAppOrderUrl,
+} from "@/lib/roboticsKitData";
 import { sanitizeHtml } from "@/lib/sanitize";
 import { trackViewContentEvent } from "@/utils/tracking";
 import { formatLocalizedPrice, formatLocalizedNumber, toBengaliDigits } from "@/utils/bengaliNumerals";
@@ -74,6 +83,8 @@ import {
     Target,
     AlertTriangle,
     Package,
+    RefreshCw,
+    MessageCircle,
 } from "lucide-react";
 import "@/styles/prose.css";
 
@@ -110,15 +121,16 @@ const renderToolIcon = (name: string) => {
 
 interface CourseDetailsProps {
     courseId: string;
+    initialCourse?: any;
 }
 
-export default function CourseDetails({ courseId }: CourseDetailsProps) {
+export default function CourseDetails({ courseId, initialCourse }: CourseDetailsProps) {
     const { data, isLoading, error, refetch } = useGetCourseByIdQuery(courseId);
     const { data: ordersData } = useGetMyOrdersQuery();
     const router = useRouter();
     const [selectedTab, setSelectedTab] = useState("overview");
     const [language, setLanguage] = useState<"en" | "bn">("bn");
-    const [kitSelection, setKitSelection] = useState<"none" | "addon" | "bundle">("none");
+    const [kitSelection, setKitSelection] = useState<"none" | "bundle">("none");
     const { data: settingsData } = useGetCommissionQuery();
     const { data: combosData } = useGetActiveCombosQuery({ page: 1, limit: 5 });
 
@@ -138,7 +150,7 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
         }
     }, []);
 
-    const course = data?.data || data;
+    const course = data?.data || data || initialCourse;
     const actualCourseId = course?._id || courseId;
 
     const getAuthToken = () => {
@@ -267,20 +279,21 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
 
     const handleEnrollClick = () => {
         const token = getAuthToken();
-        if (!token) {
-            alert(language === "en" ? "Please login to enroll in this course" : "কোর্সে এনরোল করতে অনুগ্রহ করে লগইন করুন");
-            router.push(`/login?redirect=/courses/${course?.slug || courseId}`);
-            return;
-        }
-
         const role = getUserRole();
-        if (role && role !== "student") {
+        if (token && role && role !== "student") {
             alert(language === "en" ? "Only students can purchase courses. Please switch to a student account." : "শুধুমাত্র শিক্ষার্থীরা কোর্স কিনতে পারবেন।");
             return;
         }
 
         const kitQuery = isRobotics && kitSelection !== "none" ? `&kit=${kitSelection}` : "";
-        router.push(`/checkout?plan=single&courseId=${actualCourseId}${kitQuery}`);
+        const checkoutUrl = `/checkout?plan=single&courseId=${actualCourseId}${kitQuery}`;
+        saveCheckoutSelection({
+            plan: "single",
+            courseId: actualCourseId,
+            kit: isRobotics ? kitSelection : undefined,
+            url: checkoutUrl,
+        });
+        router.push(checkoutUrl);
     };
 
     // Matched enriched detail from coursesData.ts
@@ -295,7 +308,7 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
     const isPython = (course?.title || "").toLowerCase().includes("python") || courseId.toLowerCase().includes("python");
     const isRobotics = (course?.title || "").toLowerCase().includes("robot") || (course?.title || "").toLowerCase().includes("arduino") || courseId.toLowerCase().includes("robot");
 
-    const kitAddonPrice = Number(settingsData?.data?.kitPrice) || 3999;
+    const kitAddonPrice = Number(settingsData?.data?.kitPrice) || PRICING_DEFAULTS.KIT_PRICE;
     const roboticsBundlePrice = useMemo(() => {
         const list = Array.isArray(combosData?.data) ? combosData.data : [];
         const matched = list.find((c: any) =>
@@ -303,9 +316,10 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
             ((Array.isArray(c?.courses) && c.courses.some((cc: any) => (cc?._id || cc) === actualCourseId || /robot/i.test(cc?.title || ""))) ||
              /robot|রোবট/i.test(c?.name || ""))
         );
-        const val = matched ? Number(matched.discountPrice ?? matched.price) : 5799;
-        return val > 0 ? val : 5799;
+        return resolveBundlePricing(matched).effectivePrice;
     }, [combosData, actualCourseId]);
+
+    const batchInfo = useMemo(() => resolveCourseBatchInfo(course), [course]);
 
     // Standardized course title and subtitle
     const displayTitle = useMemo(() => {
@@ -552,45 +566,87 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
     const discountPercent = pricing.discountPercent;
     const hasDiscount = pricing.hasDiscount;
 
-    if (isLoading) {
+    const selectedDisplayTotal =
+        isRobotics && kitSelection === "bundle"
+            ? roboticsBundlePrice
+            : currentPrice;
+
+    const whatsappCourseOrderUrl = buildWhatsAppOrderUrl(
+        `আমি "${displayTitle}"${
+            isRobotics && kitSelection === "bundle"
+                ? ` Bundle + Kit (৳${selectedDisplayTotal.toLocaleString()})`
+                : ` (৳${selectedDisplayTotal.toLocaleString()})`
+        } কোর্সটি অর্ডার করতে চাই।`
+    );
+
+    if (isLoading && !course) {
         return (
-            <div className="flex flex-col justify-center items-center min-h-[60vh] gap-4">
-                <Spinner size="lg" color="primary" />
-                <p className="text-gray-600 font-medium">
-                    {language === "en" ? "Loading course details..." : "কোর্স লোড হচ্ছে..."}
-                </p>
+            <div className="w-full bg-[#F8F9FA] min-h-screen py-6 sm:py-10">
+                <div className="container mx-auto px-4 sm:px-6 max-w-7xl animate-pulse">
+                    <div className="h-4 w-56 bg-gray-200 rounded mb-6" />
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                        <div className="lg:col-span-2 bg-white rounded-[28px] border border-gray-100 p-6 sm:p-8 space-y-5">
+                            <div className="flex gap-2">
+                                <div className="h-6 w-28 bg-blue-100 rounded-full" />
+                                <div className="h-6 w-24 bg-emerald-100 rounded-full" />
+                            </div>
+                            <div className="h-10 w-3/4 bg-gray-200 rounded-xl" />
+                            <div className="h-5 w-full bg-gray-100 rounded-lg" />
+                            <div className="w-full aspect-[16/9] bg-gray-200 rounded-2xl" />
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                                <div className="h-20 bg-gray-100 rounded-2xl" />
+                                <div className="h-20 bg-gray-100 rounded-2xl" />
+                                <div className="h-20 bg-gray-100 rounded-2xl" />
+                                <div className="h-20 bg-gray-100 rounded-2xl" />
+                            </div>
+                        </div>
+                        <div className="lg:col-span-1 bg-white rounded-[28px] border border-gray-200 p-6 space-y-4">
+                            <div className="h-9 w-full bg-blue-100 rounded-xl" />
+                            <div className="h-12 w-1/2 mx-auto bg-gray-200 rounded-xl" />
+                            <div className="h-14 w-full bg-blue-200 rounded-2xl" />
+                            <div className="h-12 w-full bg-gray-100 rounded-2xl" />
+                        </div>
+                    </div>
+                </div>
             </div>
         );
     }
 
-    if (error && !course) {
+    if ((error && !course) || !course) {
         return (
             <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 px-4 text-center">
                 <div className="w-16 h-16 rounded-full bg-red-50 text-red-500 flex items-center justify-center font-bold">
                     <AlertTriangle className="w-8 h-8 text-red-500" />
                 </div>
                 <h2 className="text-2xl font-bold text-gray-900">
-                    {language === "en" ? "Course Not Found" : "কোর্সটি পাওয়া যায়নি"}
+                    {error
+                        ? (language === "en" ? "Could not load course right now" : "কোর্সটি লোড করতে সমস্যা হয়েছে")
+                        : (language === "en" ? "Course Not Found" : "কোর্সটি পাওয়া যায়নি")}
                 </h2>
-                <p className="text-gray-500 max-w-md">
-                    {language === "en"
-                        ? "The requested course could not be loaded. Please return to the course catalog."
-                        : "অনুরোধকৃত কোর্সটি পাওয়া যায়নি। অনুগ্রহ করে সকল কোর্সের তালিকা দেখুন।"}
+                <p className="text-gray-500 max-w-md text-sm">
+                    {error
+                        ? (language === "en" ? "Please check your internet connection and tap Retry." : "অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।")
+                        : (language === "en" ? "The requested course could not be found." : "অনুরোধকৃত কোর্সটি পাওয়া যায়নি।")}
                 </p>
-                <Button color="primary" radius="full" onPress={() => router.push("/courses")}>
-                    {language === "en" ? "Browse All Courses" : "সব কোর্স দেখুন"}
-                </Button>
-            </div>
-        );
-    }
-
-    if (!course) {
-        return (
-            <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 px-4 text-center">
-                <h2 className="text-2xl font-bold text-gray-900">Course Not Found</h2>
-                <Button color="primary" radius="full" onPress={() => router.push("/courses")}>
-                    Go to Courses
-                </Button>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                    <Button
+                        color="primary"
+                        radius="full"
+                        className="font-bold px-6"
+                        startContent={<RefreshCw className="w-4 h-4" />}
+                        onPress={() => refetch()}
+                    >
+                        {language === "en" ? "Retry" : "আবার চেষ্টা করুন"}
+                    </Button>
+                    <Button
+                        variant="bordered"
+                        radius="full"
+                        className="font-bold px-6"
+                        onPress={() => router.push("/courses")}
+                    >
+                        {language === "en" ? "Browse All Courses" : "সব কোর্স দেখুন"}
+                    </Button>
+                </div>
             </div>
         );
     }
@@ -709,22 +765,28 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                 </div>
                             </div>
 
-                            {/* 4-Stat Ribbon */}
+                            {/* 4-Stat Ribbon + Batch Schedule Card */}
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-gray-100">
                                 <div className="p-3 bg-[#F8F9FA] rounded-2xl text-center">
-                                    <FaClock className="text-[#3B82F6] text-lg mx-auto mb-1" />
-                                    <p className="text-[11px] text-gray-500 font-bold uppercase">{language === "en" ? "Duration" : "মেয়াদ"}</p>
-                                    <p className="text-xs sm:text-sm font-black text-gray-900">{isPython ? "10 Weeks" : "8 Weeks"}</p>
+                                    <FaCalendarAlt className="text-[#3B82F6] text-lg mx-auto mb-1" />
+                                    <p className="text-[11px] text-gray-500 font-bold uppercase">{language === "en" ? "Next Batch Starts" : "ব্যাচ শুরু"}</p>
+                                    <p className="text-xs sm:text-sm font-black text-gray-900">
+                                        {language === "en" ? batchInfo.startDateEn : batchInfo.startDateBn}
+                                    </p>
                                 </div>
                                 <div className="p-3 bg-[#F8F9FA] rounded-2xl text-center">
-                                    <FaUsers className="text-[#7C3AED] text-lg mx-auto mb-1" />
-                                    <p className="text-[11px] text-gray-500 font-bold uppercase">{language === "en" ? "Batch Size" : "ব্যাচ সাইজ"}</p>
-                                    <p className="text-xs sm:text-sm font-black text-gray-900">10-15 {language === "en" ? "Students" : "জন শিক্ষার্থী"}</p>
+                                    <FaClock className="text-[#7C3AED] text-lg mx-auto mb-1" />
+                                    <p className="text-[11px] text-gray-500 font-bold uppercase">{language === "en" ? "Class Schedule" : "ক্লাসের সময়"}</p>
+                                    <p className="text-xs sm:text-sm font-black text-gray-900">
+                                        {language === "en" ? batchInfo.scheduleEn : batchInfo.scheduleBn}
+                                    </p>
                                 </div>
                                 <div className="p-3 bg-[#F8F9FA] rounded-2xl text-center">
-                                    <FaLaptopCode className="text-[#F59E0B] text-lg mx-auto mb-1" />
-                                    <p className="text-[11px] text-gray-500 font-bold uppercase">{language === "en" ? "Projects" : "প্রজেক্ট"}</p>
-                                    <p className="text-xs sm:text-sm font-black text-gray-900">5+ {language === "en" ? "Real Projects" : "বাস্তব প্রজেক্ট"}</p>
+                                    <FaUsers className="text-[#F59E0B] text-lg mx-auto mb-1" />
+                                    <p className="text-[11px] text-gray-500 font-bold uppercase">{language === "en" ? "Duration & Seats" : "মেয়াদ ও আসন"}</p>
+                                    <p className="text-xs sm:text-sm font-black text-gray-900">
+                                        {language === "en" ? batchInfo.durationEn : batchInfo.durationBn} • {batchInfo.seatsLeft}/{batchInfo.maxBatchSize} {language === "en" ? "seats" : "টি সিট"}
+                                    </p>
                                 </div>
                                 <div className="p-3 bg-[#F8F9FA] rounded-2xl text-center">
                                     <FaAward className="text-emerald-600 text-lg mx-auto mb-1" />
@@ -915,6 +977,54 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                             ))}
                                         </div>
                                     </div>
+
+                                    {/* Official ROBOT BOX Component Showcase (for Robotics course) */}
+                                    {isRobotics && (
+                                        <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-b from-blue-50/60 to-white border-2 border-blue-100 space-y-4">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div>
+                                                    <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full">
+                                                        <Package className="w-3.5 h-3.5" />
+                                                        {language === "en" ? 'Official "ROBOT BOX" Kit' : 'অফিসিয়াল "ROBOT BOX" কিট তালিকা'}
+                                                    </span>
+                                                    <h3 className="text-lg sm:text-xl font-black text-[#2C2C2C] mt-1.5">
+                                                        {language === "en"
+                                                            ? "What's Inside the Robotics Starter Kit (BDT 3,999)"
+                                                            : "রোবটিক্স স্টার্টার কিটে কী কী থাকছে (৳৩,৯৯৯)"}
+                                                    </h3>
+                                                </div>
+                                                <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                                                    {language === "en" ? "Free Nationwide Delivery" : "সারা দেশে ফ্রি ডেলিভারি"}
+                                                </span>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                {OFFICIAL_ROBOT_BOX_COMPONENTS.map((comp, idx) => (
+                                                    <div key={idx} className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-xs flex items-start justify-between gap-2">
+                                                        <div className="min-w-0">
+                                                            <p className="text-[11px] font-black uppercase tracking-wide text-blue-700">
+                                                                {language === "bn" ? comp.categoryBn : comp.categoryEn}
+                                                            </p>
+                                                            <p className="text-xs sm:text-sm font-semibold text-slate-800 leading-snug mt-0.5">
+                                                                {language === "bn" ? comp.specsBn : comp.specsEn}
+                                                            </p>
+                                                        </div>
+                                                        <span className="text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded shrink-0">
+                                                            {language === "bn" ? comp.highlightBn : comp.highlightEn}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            <div className="p-3.5 rounded-xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 space-y-1">
+                                                {ROBOT_BOX_NOTES.map((note, idx) => (
+                                                    <p key={idx} className="leading-relaxed">
+                                                        • {language === "bn" ? note.bn : note.en}
+                                                    </p>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
 
                                     {/* Prerequisites */}
                                     <div className="p-5 rounded-2xl bg-amber-50/60 border border-amber-200/80">
@@ -1135,7 +1245,18 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                             {/* Price Block */}
                             <div className="text-center pt-1 pb-1">
                                 <div className="flex items-center justify-center gap-2 mb-1">
-                                    {hasDiscount ? (
+                                    {isRobotics && kitSelection === "bundle" ? (
+                                        <>
+                                            <span className="text-sm text-gray-400 line-through font-semibold">
+                                                {formatLocalizedPrice(PRICING_DEFAULTS.ROBOTICS_BUNDLE_REGULAR, language)}
+                                            </span>
+                                            <span className="px-2.5 py-0.5 bg-[#FFF8E1] text-[#92620A] text-xs font-black rounded-full border border-[#FFE082]">
+                                                {language === "en"
+                                                    ? `SAVE BDT ${(PRICING_DEFAULTS.ROBOTICS_BUNDLE_REGULAR - roboticsBundlePrice).toLocaleString()}`
+                                                    : `${toBengaliDigits((PRICING_DEFAULTS.ROBOTICS_BUNDLE_REGULAR - roboticsBundlePrice).toLocaleString())} টাকা ছাড়`}
+                                            </span>
+                                        </>
+                                    ) : hasDiscount ? (
                                         <>
                                             <span className="text-sm text-gray-400 line-through font-semibold">
                                                 {formatLocalizedPrice(regularPrice, language)}
@@ -1150,29 +1271,27 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                     </div>
                                 <div className="text-3xl sm:text-4xl font-black text-[#2C2C2C] tracking-tight">
                                     {formatLocalizedPrice(
-                                        isRobotics && kitSelection === "addon"
-                                            ? currentPrice + kitAddonPrice
-                                            : isRobotics && kitSelection === "bundle"
+                                        isRobotics && kitSelection === "bundle"
                                             ? roboticsBundlePrice
                                             : currentPrice,
                                         language
                                     )}
                                 </div>
                                 <p className="text-[11px] text-gray-400 mt-1">
-                                    {isRobotics && kitSelection !== "none"
-                                        ? (language === "en" ? "Course + Robotics Kit (Free Delivery)" : "কোর্স + রোবোটিক্স কিট (ফ্রি ডেলিভারি)")
+                                    {isRobotics && kitSelection === "bundle"
+                                        ? (language === "en" ? "Course + Robotics Kit Bundle (Free Delivery)" : "কোর্স + রোবোটিক্স কিট বান্ডেল (ফ্রি ডেলিভারি)")
                                         : (language === "en" ? "Full Course Tuition • No Hidden Fees" : "সম্পূর্ণ কোর্সের ফি • কোনো অতিরিক্ত ফি নেই")}
                                 </p>
                             </div>
 
-                            {/* Robotics Kit Add-on & Bundle Selector */}
+                            {/* Robotics Course vs Bundle Selector */}
                             {isRobotics && !isFree && !hasAccess && !isAwaitingApproval && (
                                 <div className="rounded-2xl border-2 border-blue-100 bg-blue-50/60 p-3.5 space-y-2.5">
                                     <label className="flex items-start gap-2.5 cursor-pointer select-none">
                                         <input
                                             type="checkbox"
-                                            checked={kitSelection !== "none"}
-                                            onChange={(e) => setKitSelection(e.target.checked ? "addon" : "none")}
+                                            checked={kitSelection === "bundle"}
+                                            onChange={(e) => setKitSelection(e.target.checked ? "bundle" : "none")}
                                             className="mt-1 h-4 w-4 rounded border-blue-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                                         />
                                         <div className="flex-1 min-w-0">
@@ -1181,15 +1300,15 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                                     <Package className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
                                                     <span>
                                                         {language === "en"
-                                                            ? `Add Robotics Starter Kit — BDT ${kitAddonPrice.toLocaleString()}`
-                                                            : `রোবোটিক্স স্টার্টার কিট যোগ করুন — ৳${toBengaliDigits(kitAddonPrice.toLocaleString())}`}
+                                                            ? `Course + Robotics Kit Bundle — BDT ${roboticsBundlePrice.toLocaleString()}`
+                                                            : `কোর্স + রোবোটিক্স কিট বান্ডেল — ৳${toBengaliDigits(roboticsBundlePrice.toLocaleString())}`}
                                                     </span>
                                                 </span>
                                             </div>
                                             <p className="text-[11px] text-slate-600 leading-snug mt-1">
                                                 {language === "en"
                                                     ? "Required for hands-on practice if the student does not already have the components at home."
-                                                    : "শিক্ষার্থীর বাসায় প্রয়োজনীয় যন্ত্রাংশ না থাকলে প্র্যাকটিক্যাল ক্লাস করার জন্য কিটটি প্রয়োজন হবে।"}
+                                                    : "শিক্ষার্থীর বাসায় প্রয়োজনীয় যন্ত্রাংশ না থাকলে প্র্যাকটিক্যাল ক্লাস করার জন্য কিট বান্ডেলটি প্রয়োজন হবে।"}
                                             </p>
                                         </div>
                                     </label>
@@ -1197,18 +1316,18 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                     <div className="grid grid-cols-2 gap-2 pt-1">
                                         <button
                                             type="button"
-                                            onClick={() => setKitSelection("addon")}
+                                            onClick={() => setKitSelection("none")}
                                             className={`px-2.5 py-2 rounded-xl border text-left transition-all ${
-                                                kitSelection === "addon"
+                                                kitSelection === "none"
                                                     ? "bg-white border-blue-600 ring-2 ring-blue-100 shadow-xs"
                                                     : "bg-white/70 border-slate-200 hover:border-blue-300"
                                             }`}
                                         >
                                             <p className="text-[10px] font-bold text-slate-500 uppercase">
-                                                {language === "en" ? "Kit Add-on" : "কিট অ্যাড-অন"}
+                                                {language === "en" ? "Course Only" : "শুধু কোর্স"}
                                             </p>
                                             <p className="text-xs font-black text-slate-900">
-                                                +{formatLocalizedPrice(kitAddonPrice, language)}
+                                                {formatLocalizedPrice(currentPrice, language)}
                                             </p>
                                         </button>
                                         <button
@@ -1272,15 +1391,24 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                         >
                                             {isEnrollmentOpen(course) 
                                                 ? `${language === "en" ? "Enroll Now — " : "এনরোল করুন — "}${formatLocalizedPrice(
-                                                    isRobotics && kitSelection === "addon"
-                                                        ? currentPrice + kitAddonPrice
-                                                        : isRobotics && kitSelection === "bundle"
+                                                    isRobotics && kitSelection === "bundle"
                                                         ? roboticsBundlePrice
                                                         : currentPrice,
                                                     language
                                                 )}`
                                                 : (language === "en" ? "Enrollment Closed" : "ভর্তি বন্ধ রয়েছে")}
                                         </Button>
+
+                                        {/* WhatsApp Order Shortcut */}
+                                        <a
+                                            href={whatsappCourseOrderUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="w-full py-2.5 px-4 rounded-2xl font-bold text-xs sm:text-sm bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition flex items-center justify-center gap-2"
+                                        >
+                                            <MessageCircle className="w-4 h-4 text-emerald-600" />
+                                            <span>{language === "en" ? "Order via WhatsApp" : "WhatsApp-এ অর্ডার করুন"}</span>
+                                        </a>
 
                                         {/* Book Free Trial Button */}
                                         <Button
@@ -1397,17 +1525,45 @@ export default function CourseDetails({ courseId }: CourseDetailsProps) {
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <CreditCard className="w-4 h-4 text-gray-500 flex-shrink-0" />
-                                    <span>{language === "en" ? "bKash, Nagad, Rocket & Cards accepted" : "বিকাশ, নগদ, রকেট ও কার্ডে পেমেন্ট গ্রহণযোগ্য"}</span>
+                                    <span>{language === "en" ? "bKash, Nagad, Rocket & Bank Transfer (Verified in 30 mins)" : "বিকাশ, নগদ, রকেট ও ব্যাংক ট্রান্সফার (৩০ মিনিটে কনফার্মেশন)"}</span>
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <Lock className="w-4 h-4 text-gray-500 flex-shrink-0" />
-                                    <span>{language === "en" ? "256-Bit SSL Encrypted Safe Checkout" : "নিরাপদ ও এনক্রিপ্টেড পেমেন্ট গেটওয়ে"}</span>
+                                    <span>{language === "en" ? "Seat number sent via WhatsApp/Email upon verification" : "পেমেন্ট কনফার্ম হলে সিট নম্বরসহ মেসেজ পাবেন"}</span>
                                 </div>
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
+
+            {/* P2 Mobile Sticky Buy Bar */}
+            {!hasAccess && !isAwaitingApproval && (
+                <div className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-white/95 backdrop-blur-md border-t border-gray-200 px-4 py-3 shadow-[0_-8px_30px_rgba(0,0,0,0.08)] flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase text-gray-400 truncate">
+                            {isRobotics && kitSelection !== "none"
+                                ? (language === "en" ? "Course + ROBOT BOX" : "কোর্স + রোবটিক্স কিট")
+                                : (language === "en" ? batchInfo.startDateEn : batchInfo.startDateBn)}
+                        </p>
+                        <p className="text-lg font-black text-[#2C2C2C] leading-tight">
+                            {formatLocalizedPrice(selectedDisplayTotal, language)}
+                        </p>
+                    </div>
+                    <Button
+                        color="primary"
+                        size="md"
+                        radius="full"
+                        className="font-black bg-[#3B82F6] text-white px-6 shadow-md shrink-0"
+                        onPress={handleEnrollClick}
+                        isDisabled={!isEnrollmentOpen(course)}
+                    >
+                        {isEnrollmentOpen(course)
+                            ? (language === "en" ? "Enrol Now →" : "এনরোল করুন →")
+                            : (language === "en" ? "Closed" : "বন্ধ")}
+                    </Button>
+                </div>
+            )}
         </div>
     );
 }
@@ -1424,6 +1580,7 @@ function isEnrollmentOpen(course: any): boolean {
 }
 
 function RegistrationInfo({ course, language }: { course: any; language: "en" | "bn" }) {
+    const batchInfo = useMemo(() => resolveCourseBatchInfo(course), [course]);
     const deadline = useMemo(() => {
         if (!course?.registrationDeadline) return null;
         const d = new Date(course.registrationDeadline);
@@ -1456,7 +1613,33 @@ function RegistrationInfo({ course, language }: { course: any; language: "en" | 
     const open = isEnrollmentOpen(course);
 
     return (
-        <div className="p-3 bg-[#F8F9FA] rounded-2xl border border-gray-100 space-y-1.5 text-xs">
+        <div className="p-3.5 bg-[#F8F9FA] rounded-2xl border border-gray-200 space-y-2 text-xs">
+            <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-gray-600">
+                    {language === "en" ? "Next Batch:" : "পরবর্তী ব্যাচ শুরু:"}
+                </span>
+                <span className="font-black text-blue-700">
+                    {language === "en" ? batchInfo.startDateEn : batchInfo.startDateBn}
+                </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-gray-600">
+                    {language === "en" ? "Schedule:" : "ক্লাসের সময়:"}
+                </span>
+                <span className="font-bold text-gray-900 text-right">
+                    {language === "en" ? batchInfo.scheduleEn : batchInfo.scheduleBn}
+                </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-gray-600">
+                    {language === "en" ? "Seats Available:" : "খালি আসন:"}
+                </span>
+                <span className="font-black text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                    {language === "en"
+                        ? `${batchInfo.seatsLeft} of ${batchInfo.maxBatchSize} seats left`
+                        : `১৫টির মধ্যে মাত্র ${toBengaliDigits(String(batchInfo.seatsLeft))}টি বাকি`}
+                </span>
+            </div>
             <div className="flex items-center justify-between">
                 <span className="font-semibold text-gray-600">
                     {language === "en" ? "Batch Status:" : "ব্যাচ স্ট্যাটাস:"}

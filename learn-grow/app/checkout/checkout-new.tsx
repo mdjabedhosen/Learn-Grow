@@ -34,14 +34,42 @@ import {
   Grid,
   Cable,
   Lightbulb,
+  Copy,
+  HelpCircle,
+  MessageCircle,
+  Download,
+  Calendar,
+  Users,
+  User,
+  Phone,
+  Mail,
+  KeyRound,
+  RefreshCw,
 } from "lucide-react";
 import { useCreateOrderMutation } from "@/redux/api/orderApi";
 import { useGetCommissionQuery } from "@/redux/api/settingsApi";
 import { trackPurchaseEvent } from "@/utils/tracking";
 import { getCoursePricing } from "@/utils/pricing";
+import { login as apiLogin, loginWithGoogle, sendOTP, verifyOTP } from "@/lib/auth";
+import {
+  saveCheckoutSelection,
+  loadCheckoutSelection,
+  clearCheckoutSelection,
+  getOrCreateCheckoutSessionKey,
+} from "@/lib/checkoutPersistence";
+import {
+  PRICING_DEFAULTS,
+  OFFICIAL_ROBOT_BOX_COMPONENTS,
+  resolveCourseBatchInfo,
+  resolveBundlePricing,
+  buildWhatsAppOrderUrl,
+  WHATSAPP_DISPLAY_NUMBER,
+} from "@/lib/roboticsKitData";
+import { generateOrderReceiptPdf } from "@/utils/receiptPdf";
 
 interface CourseData {
   _id: string;
+  slug?: string;
   title: string;
   /** The ORIGINAL / list price of the course. */
   price: number;
@@ -50,6 +78,14 @@ interface CourseData {
   thumbnail?: string;
   category?: { name: string };
   level?: string;
+  duration?: number;
+  maxBatchSize?: number;
+  studentsEnrolled?: number;
+  nextBatchStartDate?: string;
+  batchSchedule?: string;
+  seatsLeft?: number;
+  instructorId?: any;
+  instructorIds?: any[];
 }
 
 interface PaymentMethod {
@@ -220,10 +256,23 @@ const KIT_PERKS = [
 export default function CheckoutPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const courseId = searchParams?.get("courseId") || "";
-  const planType = (searchParams?.get("plan") || "single") as "single" | "quarterly" | "kit" | "school" | "combo";
-  const comboId = searchParams?.get("comboId") || "";
-  const initialKitParam = searchParams?.get("kit") || "";
+  const savedSelection = React.useMemo(() => loadCheckoutSelection(), []);
+
+  const rawPlanParam = searchParams?.get("plan");
+  const rawCourseParam = searchParams?.get("courseId");
+  const rawComboParam = searchParams?.get("comboId");
+  const rawKitParam = searchParams?.get("kit");
+
+  const hasExplicitUrlParams = !!(rawPlanParam || rawCourseParam || rawComboParam);
+  const courseId = rawCourseParam || (!hasExplicitUrlParams ? savedSelection?.courseId || "" : "");
+  const comboId = rawComboParam || (!hasExplicitUrlParams ? savedSelection?.comboId || "" : "");
+  const planType = (
+    rawPlanParam ||
+    (!hasExplicitUrlParams ? savedSelection?.plan : undefined) ||
+    "single"
+  ) as "single" | "quarterly" | "kit" | "school" | "combo";
+  const initialKitParam = rawKitParam || (!hasExplicitUrlParams ? savedSelection?.kit || "" : "");
+
   const [createOrder] = useCreateOrderMutation();
   const { data: settingsData } = useGetCommissionQuery();
 
@@ -231,18 +280,45 @@ export default function CheckoutPage() {
   const kitPriceEnv = process.env.NEXT_PUBLIC_KIT_PRICE ? Number(process.env.NEXT_PUBLIC_KIT_PRICE) : undefined;
   const resolvedKitPrice = !Number.isNaN(kitPriceSetting as number) && kitPriceSetting !== undefined
     ? kitPriceSetting
-    : (kitPriceEnv && !Number.isNaN(kitPriceEnv) ? kitPriceEnv : 3999);
+    : (kitPriceEnv && !Number.isNaN(kitPriceEnv) ? kitPriceEnv : PRICING_DEFAULTS.KIT_PRICE);
 
-  const [kitOption, setKitOption] = useState<"none" | "addon" | "bundle">(
-    initialKitParam === "bundle" ? "bundle" : initialKitParam === "addon" || initialKitParam === "true" ? "addon" : "none"
+  const [kitOption, setKitOption] = useState<"none" | "bundle">(
+    initialKitParam === "bundle" || initialKitParam === "addon" || initialKitParam === "true"
+      ? "bundle"
+      : "none"
   );
-  const [roboticsBundleTotal, setRoboticsBundleTotal] = useState<number>(5799);
+  const [roboticsBundleTotal, setRoboticsBundleTotal] = useState<number>(PRICING_DEFAULTS.ROBOTICS_BUNDLE_OFFER);
 
   const [courseData, setCourseData] = useState<CourseData | null>(null);
+  const [fallbackCourses, setFallbackCourses] = useState<CourseData[]>([]);
   const [userData, setUserData] = useState<UserData | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  // One-step checkout / student details state (no page redirect needed for guests/new parents)
+  const [authMode, setAuthMode] = useState<"express" | "signin">("express");
+  const [signInEmail, setSignInEmail] = useState("");
+  const [signInPassword, setSignInPassword] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [otpSending, setOtpSending] = useState(false);
+  const [otpVerifying, setOtpVerifying] = useState(false);
+  const [studentDetails, setStudentDetails] = useState({
+    studentName: "",
+    studentAgeOrClass: "",
+    parentPhone: "",
+    parentEmail: "",
+  });
+
+  // Manual payment UX helpers
+  const [copiedAccount, setCopiedAccount] = useState(false);
+  const [showTrxHelp, setShowTrxHelp] = useState(false);
+  const [submittedOrder, setSubmittedOrder] = useState<any>(null);
+  const sessionKeyRef = React.useRef<string>("");
 
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>("");
   const [agreeTerms, setAgreeTerms] = useState(false);
@@ -339,11 +415,8 @@ export default function CheckoutPage() {
 
   const kitAddonAmount = React.useMemo(() => {
     if (!includeRoboticsKit) return 0;
-    if (kitOption === "bundle") {
-      return Math.max(0, roboticsBundleTotal - planPrice);
-    }
-    return resolvedKitPrice;
-  }, [includeRoboticsKit, kitOption, roboticsBundleTotal, planPrice, resolvedKitPrice]);
+    return Math.max(0, roboticsBundleTotal - planPrice);
+  }, [includeRoboticsKit, roboticsBundleTotal, planPrice]);
 
   // Coupon discount applies strictly to the course fee (never discounting hardware kit).
   const couponDiscount = appliedCoupon?.discountAmount ?? 0;
@@ -408,140 +481,265 @@ export default function CheckoutPage() {
     return "";
   };
 
+  const batchInfo = React.useMemo(() => resolveCourseBatchInfo(courseData), [courseData]);
+
+  // Persist current checkout selection across login, registration, OAuth, and refresh.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!sessionKeyRef.current) {
+      sessionKeyRef.current = getOrCreateCheckoutSessionKey();
+    }
+    const qs = new URLSearchParams();
+    qs.set("plan", planType);
+    if (courseId) qs.set("courseId", courseId);
+    if (comboId) qs.set("comboId", comboId);
+    if (isRoboticsCourse && kitOption !== "none") qs.set("kit", kitOption);
+    const fullUrl = `/checkout?${qs.toString()}`;
+    if (courseId || comboId || planType === "kit" || planType === "quarterly") {
+      saveCheckoutSelection({
+        plan: planType,
+        courseId: courseId || undefined,
+        comboId: comboId || undefined,
+        kit: isRoboticsCourse ? kitOption : undefined,
+        url: fullUrl,
+      });
+    }
+  }, [planType, courseId, comboId, kitOption, isRoboticsCourse]);
+
+  // Abandoned checkout capture: save parent phone as soon as entered so admin can follow up within 2h.
+  const lastCapturedKeyRef = React.useRef<string>("");
+  useEffect(() => {
+    if (submittedOrder || loading) return;
+    const rawPhone = (
+      studentDetails.parentPhone ||
+      deliveryAddress.phone ||
+      senderNumber ||
+      userData?.phone ||
+      ""
+    ).trim();
+    const digits = rawPhone.replace(/\D/g, "");
+    if (digits.length < 10) return;
+
+    const captureKey = `${digits}|${planType}|${courseData?._id || comboId || planType}|${finalPrice}|${kitOption}`;
+    if (lastCapturedKeyRef.current === captureKey) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        lastCapturedKeyRef.current = captureKey;
+        await axios.post(`${API_CONFIG.BASE_URL}/orders/abandoned`, {
+          sessionKey: sessionKeyRef.current || getOrCreateCheckoutSessionKey(),
+          phone: rawPhone,
+          name: studentDetails.studentName || userData?.name || deliveryAddress.name || "",
+          email: studentDetails.parentEmail || userData?.email || "",
+          studentName: studentDetails.studentName || userData?.name || "",
+          studentAgeOrClass: studentDetails.studentAgeOrClass || "",
+          planType,
+          courseId: planType === "single" ? courseData?._id : undefined,
+          courseTitle: planType === "single" ? courseData?.title : undefined,
+          comboId: planType === "combo" ? comboId : undefined,
+          comboName: planType === "combo" ? courseData?.title : undefined,
+          kitOption: includeRoboticsKit ? kitOption : "none",
+          amount: finalPrice,
+          lastStep: selectedPaymentMethod ? "payment_method_selected" : "details_entered",
+        });
+      } catch {
+        // Non-blocking lead capture
+      }
+    }, 900);
+
+    return () => clearTimeout(timer);
+  }, [
+    studentDetails.parentPhone,
+    studentDetails.studentName,
+    studentDetails.studentAgeOrClass,
+    studentDetails.parentEmail,
+    deliveryAddress.phone,
+    deliveryAddress.name,
+    senderNumber,
+    userData?.phone,
+    userData?.name,
+    userData?.email,
+    planType,
+    courseData?._id,
+    courseData?.title,
+    comboId,
+    finalPrice,
+    kitOption,
+    includeRoboticsKit,
+    selectedPaymentMethod,
+    submittedOrder,
+    loading,
+  ]);
+
   useEffect(() => {
     const token = getAuthToken();
-    if (!token) {
-      router.push("/login?redirect=/checkout");
-      return;
-    }
 
     const fetchData = async () => {
       try {
         setLoading(true);
+        setIsAuthenticated(!!token);
 
-        // Fetch course data (only for single course plan)
-        if (planType === "single" && courseId) {
-          const courseResponse = await axios.get(
-            `${API_CONFIG.BASE_URL}/course/get-course/${courseId}`
-          );
-          const loadedCourse = courseResponse.data?.data || courseResponse.data;
-          setCourseData(loadedCourse);
-
-          // Sync live Course + Kit bundle price from active combos if this is Robotics
-          if (/robot|arduino/i.test(`${loadedCourse?.title || ""} ${courseId}`)) {
+        // Fetch course data (for single course plan)
+        if (planType === "single") {
+          let loadedCourse: any = null;
+          if (courseId) {
             try {
-              const combosRes = await axios.get(`${API_CONFIG.BASE_URL}/combo/list?page=1&limit=5`);
-              const combosList = combosRes.data?.data || [];
-              const roboticsBundle = combosList.find((c: any) =>
-                c?.isActive !== false &&
-                ((Array.isArray(c?.courses) && c.courses.some((cc: any) => (cc?._id || cc) === loadedCourse?._id || /robot/i.test(cc?.title || ""))) ||
-                 /robot|রোবট/i.test(c?.name || ""))
+              const courseResponse = await axios.get(
+                `${API_CONFIG.BASE_URL}/course/get-course/${encodeURIComponent(courseId)}`
               );
-              if (roboticsBundle) {
-                const bPrice = Number(roboticsBundle.discountPrice ?? roboticsBundle.price);
-                if (bPrice > 0) setRoboticsBundleTotal(bPrice);
-              }
+              loadedCourse = courseResponse.data?.data || courseResponse.data;
             } catch {
-              // Fallback to 5799
+              loadedCourse = null;
+            }
+          }
+
+          if (loadedCourse?._id) {
+            setCourseData(loadedCourse);
+            // Sync live Course + Kit bundle price from active combos if Robotics
+            if (/robot|arduino/i.test(`${loadedCourse?.title || ""} ${courseId}`)) {
+              try {
+                const combosRes = await axios.get(`${API_CONFIG.BASE_URL}/combo/list?page=1&limit=5`);
+                const combosList = combosRes.data?.data || [];
+                const roboticsBundle = combosList.find((c: any) =>
+                  c?.isActive !== false &&
+                  ((Array.isArray(c?.courses) && c.courses.some((cc: any) => (cc?._id || cc) === loadedCourse?._id || /robot/i.test(cc?.title || ""))) ||
+                   /robot|রোবট/i.test(c?.name || ""))
+                );
+                setRoboticsBundleTotal(resolveBundlePricing(roboticsBundle).effectivePrice);
+              } catch {
+                setRoboticsBundleTotal(PRICING_DEFAULTS.ROBOTICS_BUNDLE_OFFER);
+              }
+            }
+          } else {
+            // Load course catalog so user can pick a course instead of seeing bare "Course data not found"
+            try {
+              const listRes = await axios.get(`${API_CONFIG.BASE_URL}/course/get-all-courses?limit=10`);
+              const list = (listRes.data?.data || []).filter((c: any) => c?.isPublished !== false);
+              setFallbackCourses(list);
+            } catch {
+              setFallbackCourses([]);
             }
           }
         } else if (planType === "combo") {
-          if (!comboId) {
-            toast.error("Bundle is missing. Please reopen from the bundle page.");
-            router.push("/bundle");
-            return;
+          if (comboId) {
+            try {
+              const comboResponse = await axios.get(
+                `${API_CONFIG.BASE_URL}/combo/${encodeURIComponent(comboId)}`
+              );
+              const combo = comboResponse.data?.data || comboResponse.data;
+              const bundlePrice = resolveBundlePricing(combo);
+              const rawThumb = combo?.thumbnail || "";
+              const safeComboThumb =
+                !rawThumb || rawThumb.includes("gemini.google.com") || rawThumb.includes("daq7v0wmf/image/upload")
+                  ? "/courses/robotics-course-banner.jpg"
+                  : rawThumb;
+              setCourseData({
+                _id: combo._id,
+                title: combo.name,
+                price: bundlePrice.originalPrice,
+                discountPrice: bundlePrice.effectivePrice,
+                thumbnail: safeComboThumb,
+              });
+            } catch {
+              setCourseData(null);
+            }
+          } else {
+            try {
+              const listRes = await axios.get(`${API_CONFIG.BASE_URL}/course/get-all-courses?limit=10`);
+              setFallbackCourses((listRes.data?.data || []).filter((c: any) => c?.isPublished !== false));
+            } catch {
+              // ignore
+            }
           }
-          const comboResponse = await axios.get(
-            `${API_CONFIG.BASE_URL}/combo/${comboId}`
-          );
-          const combo = comboResponse.data?.data || comboResponse.data;
-          setCourseData({
-            _id: combo._id,
-            title: combo.name,
-            price: combo.discountPrice || combo.price,
-            thumbnail: combo.thumbnail,
-          });
-        } else if (planType !== "single") {
-          // For non-single plans, create dummy course data (kit uses dynamic price)
-          const fallbackPrice = planType === "kit" ? resolvedKitPrice : planType === "quarterly" ? 9999 : 0;
+        } else {
+          // Non-single/non-combo plans (kit uses dynamic price)
+          const fallbackPrice = planType === "kit" ? resolvedKitPrice : planType === "quarterly" ? PRICING_DEFAULTS.QUARTERLY_PRICE : 0;
           setCourseData({
             _id: planType,
             title: planType === "quarterly" 
               ? "ত্রৈমাসিক সাবস্ক্রিপশন - All Course Access" 
               : planType === "kit" 
-                ? "Official Robotics Starter Kit (Arduino Edition)" 
+                ? "Official ROBOT BOX (Robotics Starter Kit)" 
                 : "School Partnership",
             price: fallbackPrice,
             thumbnail: planType === "kit" ? "/courses/robotics-course-banner.jpg" : "/images/default-plan.jpg",
           });
         }
 
-        // Fetch user profile
-        const userResponse = await axios.get(
-          `${API_CONFIG.BASE_URL}/users/profile`,
-          {
-            headers: { Authorization: `Bearer ${token}` },
-          }
-        );
-        const user = userResponse.data?.data?.user;
-        setUserData({
-          name: user?.name || "",
-          email: user?.email || "",
-          phone: user?.phone || "",
-        });
-
-        // Auto-populate delivery address with user data
-        setDeliveryAddress((prev) => ({
-          ...prev,
-          name: user?.name || "",
-          phone: user?.phone || "",
-        }));
-
-        // Check if user already has an active quarterly subscription
-        if (planType === "quarterly") {
+        // Only fetch protected profile/order history when authenticated; guests stay cleanly in one-step checkout
+        if (token) {
           try {
-            const ordersResponse = await axios.get(
-              `${API_CONFIG.BASE_URL}/orders/my`,
+            const userResponse = await axios.get(
+              `${API_CONFIG.BASE_URL}/users/profile`,
               {
                 headers: { Authorization: `Bearer ${token}` },
               }
             );
-            const userOrders = ordersResponse.data?.orders || ordersResponse.data?.data || [];
-            
-            // Find active quarterly subscription
-            const now = new Date();
-            const activeSubscription = userOrders.find((order: any) => 
-              order.planType === "quarterly" && 
-              order.paymentStatus === "approved" &&
-              order.isActive === true &&
-              new Date(order.endDate) > now
-            );
-
-            if (activeSubscription) {
-              setExistingSubscription(activeSubscription);
+            const user = userResponse.data?.data?.user;
+            if (user) {
+              setUserData({
+                name: user?.name || "",
+                email: user?.email || "",
+                phone: user?.phone || "",
+              });
+              setStudentDetails((prev) => ({
+                studentName: prev.studentName || user?.name || "",
+                studentAgeOrClass: prev.studentAgeOrClass || "",
+                parentPhone: prev.parentPhone || user?.phone || "",
+                parentEmail: prev.parentEmail || user?.email || "",
+              }));
+              setDeliveryAddress((prev) => ({
+                ...prev,
+                name: prev.name || user?.name || "",
+                phone: prev.phone || user?.phone || "",
+              }));
             }
-          } catch (error) {
+          } catch {
+            setIsAuthenticated(false);
+            setUserData(null);
+          }
+
+          if (planType === "quarterly") {
+            try {
+              const ordersResponse = await axios.get(
+                `${API_CONFIG.BASE_URL}/orders/my`,
+                {
+                  headers: { Authorization: `Bearer ${token}` },
+                }
+              );
+              const userOrders = ordersResponse.data?.orders || ordersResponse.data?.data || [];
+              const now = new Date();
+              const activeSubscription = userOrders.find((order: any) => 
+                order.planType === "quarterly" && 
+                order.paymentStatus === "approved" &&
+                order.isActive === true &&
+                new Date(order.endDate) > now
+              );
+              if (activeSubscription) setExistingSubscription(activeSubscription);
+            } catch {
+              // ignore
+            }
+          }
+
+          if (planType === "combo" && comboId) {
+            try {
+              const purchasesResponse = await axios.get(
+                `${API_CONFIG.BASE_URL}/combo/my/purchases`,
+                { headers: { Authorization: `Bearer ${token}` } }
+              );
+              const purchases = purchasesResponse.data?.data || purchasesResponse.data?.orders || [];
+              const existing = purchases.find((p: any) => p?.comboId?._id === comboId && p.paymentStatus === "approved" && p.isActive === true);
+              if (existing) {
+                setHasPurchasedCombo(true);
+                setExistingComboOrder(existing);
+              }
+            } catch {
+              // ignore
+            }
           }
         }
 
-        // Precheck: Has user already purchased this combo?
-        if (planType === "combo" && comboId) {
-          try {
-            const purchasesResponse = await axios.get(
-              `${API_CONFIG.BASE_URL}/combo/my/purchases`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            const purchases = purchasesResponse.data?.data || purchasesResponse.data?.orders || [];
-            const existing = purchases.find((p: any) => p?.comboId?._id === comboId && p.paymentStatus === "approved" && p.isActive === true);
-            if (existing) {
-              setHasPurchasedCombo(true);
-              setExistingComboOrder(existing);
-            }
-          } catch (error) {
-          }
-        }
-
-        // Fetch payment methods
+        // Fetch payment methods (public)
         const paymentResponse = await axios.get(
           `${API_CONFIG.BASE_URL}/payment-methods`
         );
@@ -550,43 +748,143 @@ export default function CheckoutPage() {
         );
         setPaymentMethods(methods);
         if (methods[0]?._id) {
-          setSelectedPaymentMethod(methods[0]._id);
+          setSelectedPaymentMethod((prev) => prev || methods[0]._id);
         }
       } catch (error) {
-        toast.error("Failed to load checkout data");
+        toast.error(language === "bn" ? "চেকআউট তথ্য লোড করতে সমস্যা হয়েছে" : "Failed to load checkout data");
       } finally {
         setLoading(false);
       }
     };
 
     fetchData();
-  }, [courseId, comboId, planType, router, resolvedKitPrice]);
+  }, [courseId, comboId, planType, resolvedKitPrice]);
+
+  const handleInlineSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!signInEmail.trim() || !signInPassword) {
+      toast.error(language === "bn" ? "ইমেইল এবং পাসওয়ার্ড দিন" : "Enter email and password");
+      return;
+    }
+    setSigningIn(true);
+    try {
+      const res = await apiLogin({ email: signInEmail.trim(), password: signInPassword });
+      if (res.success && res.data?.user) {
+        setIsAuthenticated(true);
+        const u = res.data.user;
+        setUserData({ name: u.name || "", email: u.email || "", phone: u.phone || "" });
+        setStudentDetails((prev) => ({
+          studentName: prev.studentName || u.name || "",
+          studentAgeOrClass: prev.studentAgeOrClass || "",
+          parentPhone: prev.parentPhone || u.phone || "",
+          parentEmail: prev.parentEmail || u.email || "",
+        }));
+        setDeliveryAddress((prev) => ({
+          ...prev,
+          name: prev.name || u.name || "",
+          phone: prev.phone || u.phone || "",
+        }));
+        toast.success(language === "bn" ? "সাইন ইন সফল হয়েছে! পেমেন্ট সম্পন্ন করুন।" : "Signed in! Continue below to pay.");
+      } else {
+        toast.error(res.message || (language === "bn" ? "লগইন ব্যর্থ হয়েছে" : "Sign in failed"));
+      }
+    } catch (err: any) {
+      toast.error(err?.message || (language === "bn" ? "লগইন করা যায়নি" : "Failed to sign in"));
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSendCheckoutOtp = async () => {
+    const email = studentDetails.parentEmail.trim();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error(language === "bn" ? "ওটিপি পাঠাতে সঠিক ইমেইল লিখুন" : "Enter a valid email to receive OTP");
+      return;
+    }
+    setOtpSending(true);
+    try {
+      const res = await sendOTP(email, undefined);
+      if (res.success) {
+        setOtpSent(true);
+        toast.success(language === "bn" ? "আপনার ইমেইলে ৬ ডিজিটের ওটিপি পাঠানো হয়েছে!" : "6-digit OTP sent to your email!");
+      } else {
+        toast.error(res.message || (language === "bn" ? "ওটিপি পাঠানো যায়নি" : "Could not send OTP"));
+      }
+    } finally {
+      setOtpSending(false);
+    }
+  };
+
+  const handleVerifyCheckoutOtp = async () => {
+    if (!otpCode.trim() || otpCode.trim().length !== 6) {
+      toast.error(language === "bn" ? "৬ ডিজিটের ওটিপি কোড দিন" : "Enter the 6-digit OTP code");
+      return;
+    }
+    setOtpVerifying(true);
+    try {
+      const res = await verifyOTP(otpCode.trim(), studentDetails.parentEmail.trim(), undefined);
+      if (res.success) {
+        setOtpVerified(true);
+        toast.success(language === "bn" ? "ইমেইল ওটিপি যাচাই সফল হয়েছে!" : "Email OTP verified!");
+      } else {
+        toast.error(res.message || (language === "bn" ? "ভুল ওটিপি কোড" : "Invalid OTP code"));
+      }
+    } finally {
+      setOtpVerifying(false);
+    }
+  };
+
+  const handleCopyPaymentNumber = async () => {
+    const acc = selectedMethod?.accountNumber || "";
+    if (!acc) return;
+    try {
+      await navigator.clipboard.writeText(acc);
+      setCopiedAccount(true);
+      toast.success(language === "bn" ? `নম্বর কপি হয়েছে: ${acc}` : `Copied number: ${acc}`);
+      setTimeout(() => setCopiedAccount(false), 2500);
+    } catch {
+      toast.info(acc);
+    }
+  };
 
   const handlePlaceOrder = async () => {
+    const cleanStudentName = (studentDetails.studentName || userData?.name || deliveryAddress.name || "").trim();
+    const cleanAgeOrClass = studentDetails.studentAgeOrClass.trim();
+    const cleanParentPhone = (studentDetails.parentPhone || deliveryAddress.phone || userData?.phone || senderNumber || "").trim();
+    const cleanParentEmail = (studentDetails.parentEmail || userData?.email || "").trim();
+
+    if (!cleanStudentName) {
+      toast.error(language === "bn" ? "শিক্ষার্থীর নাম লিখুন" : "Please enter student name");
+      return;
+    }
+    if (!cleanAgeOrClass) {
+      toast.error(language === "bn" ? "শিক্ষার্থীর বয়স বা শ্রেণি লিখুন" : "Please enter student age or class");
+      return;
+    }
+    if (!cleanParentPhone || cleanParentPhone.replace(/\D/g, "").length < 10) {
+      toast.error(language === "bn" ? "সঠিক অভিভাবকের মোবাইল নম্বর লিখুন" : "Please enter a valid parent mobile number");
+      return;
+    }
+
     if (!selectedPaymentMethod) {
-      toast.error("Please select a payment method");
+      toast.error(language === "bn" ? "পেমেন্ট মাধ্যম নির্বাচন করুন" : "Please select a payment method");
       return;
     }
 
     if (!agreeTerms) {
-      toast.error("Please agree to the terms and conditions");
+      toast.error(language === "bn" ? "শর্তাবলী মেনে নিন" : "Please agree to the terms and conditions");
       return;
     }
 
-    // Validate delivery address for kit, quarterly, and course + robotics kit orders
-    if ((planType === "kit" || planType === "quarterly" || includeRoboticsKit) &&
+    // Validate delivery address for kit orders only
+    if ((planType === "kit" || planType === "quarterly" || planType === "combo" || includeRoboticsKit) &&
         (!deliveryAddress.name || !deliveryAddress.phone || !deliveryAddress.fullAddress || !deliveryAddress.city)) {
-      toast.error(language === "bn" ? "অনুগ্রহ করে ডেলিভারি ঠিকানা পূরণ করুন" : "Please fill in delivery address");
-      return;
-    }
-
-    if (!userData) {
-      toast.error("Missing user data");
+      toast.error(language === "bn" ? "কিট ডেলিভারির জন্য সম্পূর্ণ ঠিকানা পূরণ করুন" : "Please fill in the delivery address for the kit");
       return;
     }
 
     if (planType === "single" && !courseData) {
-      toast.error("Course data not found");
+      toast.error(language === "bn" ? "অনুগ্রহ করে একটি কোর্স নির্বাচন করুন" : "Please select a course first");
       return;
     }
 
@@ -600,9 +898,6 @@ export default function CheckoutPage() {
     try {
       setSubmitting(true);
 
-      // Validate payment details.
-      // A bank transfer is paid FROM a bank account, so the four account
-      // fields replace the mobile sender number for that method.
       if (isBankTransfer) {
         const missing = [
           senderBankDetails.accountName.trim() && "account name",
@@ -620,7 +915,7 @@ export default function CheckoutPage() {
           return;
         }
       } else if (!senderNumber.trim()) {
-        toast.error("Please enter the account number/mobile you sent payment from");
+        toast.error(language === "bn" ? "যে নম্বর থেকে টাকা পাঠিয়েছেন তা দিন" : "Please enter the mobile number you sent payment from");
         setSubmitting(false);
         return;
       }
@@ -631,23 +926,27 @@ export default function CheckoutPage() {
         return;
       }
 
-      // For bank transfers, payment screenshot is mandatory
       if (isBankTransfer && !paymentScreenshot) {
         toast.error(language === "bn" ? "অনুগ্রহ করে পেমেন্ট স্ক্রিনশট আপলোড করুন" : "Please upload a payment screenshot for bank transfers");
         setSubmitting(false);
         return;
       }
 
-      // Create order
       const orderPayload: any = {
         planType,
         paymentMethodId: selectedPaymentMethod,
         transactionId: transactionId.trim(),
-        senderNumber: senderNumber.trim(),
+        senderNumber: senderNumber.trim() || cleanParentPhone,
         price: finalPrice,
+        sessionKey: sessionKeyRef.current || getOrCreateCheckoutSessionKey(),
+        studentDetails: {
+          studentName: cleanStudentName,
+          studentAgeOrClass: cleanAgeOrClass,
+          parentPhone: cleanParentPhone,
+          parentEmail: cleanParentEmail || undefined,
+        },
       };
 
-      // Add courseId & optional Robotics Starter Kit for single course plan
       if (planType === "single" && courseData) {
         orderPayload.courseId = courseData._id;
         if (isRoboticsCourse) {
@@ -656,18 +955,14 @@ export default function CheckoutPage() {
         }
       }
 
-      // Add comboId for combo plan
       if (planType === "combo") {
         orderPayload.comboId = effectiveComboId;
       }
 
-      // Add payment screenshot if available
       if (paymentScreenshot) {
         orderPayload.paymentScreenshot = paymentScreenshot;
       }
 
-      // Bank transfer only: the account the customer paid FROM. The backend
-      // matches it against the bank statement.
       if (isBankTransfer) {
         orderPayload.senderBankDetails = {
           accountName: senderBankDetails.accountName.trim(),
@@ -675,50 +970,75 @@ export default function CheckoutPage() {
           bankName: senderBankDetails.bankName.trim(),
           branchName: senderBankDetails.branchName.trim(),
         };
-        // The sender number is what the admin column shows and searches by.
-        // For a bank transfer the account number identifies the payer.
         if (!orderPayload.senderNumber) {
           orderPayload.senderNumber = senderBankDetails.accountNumber.trim();
         }
       }
 
-      // Add the coupon code. The backend re-validates it and re-derives the
-      // discount itself - the client never decides the discount amount.
       if (appliedCoupon?.code) {
         orderPayload.couponCode = appliedCoupon.code;
       }
 
-      // Add delivery address for kit, quarterly, and course + robotics kit orders
-      if (planType === "kit" || planType === "quarterly" || includeRoboticsKit) {
+      if (planType === "kit" || planType === "quarterly" || planType === "combo" || includeRoboticsKit) {
         orderPayload.deliveryAddress = deliveryAddress;
       }
 
-      const res = await createOrder(orderPayload).unwrap();
-      const order = (res as any)?.order || (res as any)?.data || res;
+      const token = getAuthToken();
+      let res: any;
+      if (token) {
+        res = await createOrder(orderPayload).unwrap();
+      } else {
+        const expressRes = await axios.post(`${API_CONFIG.BASE_URL}/orders/express`, orderPayload);
+        res = expressRes.data;
+        if (res?.session?.accessToken) {
+          const { accessToken, refreshToken, user } = res.session;
+          Cookies.set("accessToken", accessToken, { expires: 7, secure: false, sameSite: "lax", path: "/" });
+          Cookies.set("refreshToken", refreshToken, { expires: 30, secure: false, sameSite: "lax", path: "/" });
+          Cookies.set("userRole", user.role || "student", { path: "/" });
+          if (typeof window !== "undefined") {
+            localStorage.setItem("token", accessToken);
+            localStorage.setItem("user", JSON.stringify(user));
+            window.dispatchEvent(new Event("auth-change"));
+          }
+          setIsAuthenticated(true);
+          setUserData({ name: user.name || cleanStudentName, email: user.email || cleanParentEmail, phone: user.phone || cleanParentPhone });
+        }
+      }
+
+      const order = res?.order || res?.data || res;
       if (order?._id) {
-        // Track Purchase event (Client Pixel + Next.js Server CAPI with SHA-256 deduplication)
+        clearCheckoutSelection();
         try {
           trackPurchaseEvent({
             orderId: order._id,
-            value: Number(planPrice) || 0,
+            value: Number(finalPrice) || 0,
             currency: "BDT",
             content_name: courseData?.title || `Plan: ${planType}`,
             content_ids: courseData?._id ? [courseData._id] : undefined,
-            email: userData?.email,
-            phone: senderNumber || deliveryAddress?.phone || userData?.phone,
-            name: userData?.name || deliveryAddress?.name,
+            email: cleanParentEmail,
+            phone: senderNumber || cleanParentPhone,
+            name: cleanStudentName,
           });
-        } catch (trackErr) {
-          // Non-blocking for checkout flow
+        } catch {
+          // Non-blocking
         }
 
-        // Redirect to payment processing page
-        router.push(`/payment-processing?orderId=${order._id}`);
+        setSubmittedOrder({
+          ...order,
+          _displayTitle: courseData?.title || `Plan: ${planType}`,
+          _displayStudentName: cleanStudentName,
+          _displayAgeOrClass: cleanAgeOrClass,
+          _displayPhone: cleanParentPhone,
+          _displayAmount: finalPrice,
+          _displayMethod: selectedMethod?.name || "Manual Transfer",
+          _displayIncludeKit: includeRoboticsKit || planType === "kit" || planType === "combo",
+        });
+        toast.success(language === "bn" ? "অর্ডার সফলভাবে জমা হয়েছে!" : "Order submitted successfully!");
       } else {
         toast.error("Failed to create order");
       }
     } catch (error: any) {
-      const msg = error?.data?.message || error?.message || "Failed to create order";
+      const msg = error?.response?.data?.message || error?.data?.message || error?.message || "Failed to create order";
       toast.error(msg);
     } finally {
       setSubmitting(false);
@@ -740,16 +1060,13 @@ export default function CheckoutPage() {
 
     try {
       const token = getAuthToken();
-      const response = await axios.post(
-        `${API_CONFIG.BASE_URL}/orders/upload-screenshot`,
-        formData,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "multipart/form-data",
-          },
-        }
-      );
+      const uploadUrl = token
+        ? `${API_CONFIG.BASE_URL}/orders/upload-screenshot`
+        : `${API_CONFIG.BASE_URL}/orders/express/upload-screenshot`;
+      const headers: Record<string, string> = { "Content-Type": "multipart/form-data" };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const response = await axios.post(uploadUrl, formData, { headers });
 
       if (response.data?.success && response.data?.data?.url) {
         setPaymentScreenshot(response.data.data.url);
@@ -764,30 +1081,180 @@ export default function CheckoutPage() {
     }
   };
 
-  if (loading) {
+  if (submittedOrder) {
+    const receiptPayload = {
+      orderId: submittedOrder._id,
+      studentName: submittedOrder._displayStudentName,
+      studentAgeOrClass: submittedOrder._displayAgeOrClass,
+      parentPhone: submittedOrder._displayPhone,
+      itemTitle: submittedOrder._displayTitle,
+      amount: submittedOrder._displayAmount,
+      date: new Date().toLocaleDateString("en-GB"),
+      seatNumber: "Seat reserved (assigning 10 Jan 2027 batch)",
+      transactionId: submittedOrder.transactionId || transactionId,
+      paymentMethod: submittedOrder._displayMethod,
+      paymentStatus: "Pending Verification (30 mins)",
+      includeKit: submittedOrder._displayIncludeKit,
+    };
+    const whatsappConfirmUrl = buildWhatsAppOrderUrl(
+      `আমি "${submittedOrder._displayTitle}" অর্ডার করেছি (Order #${String(submittedOrder._id).slice(-6).toUpperCase()}), শিক্ষার্থী: ${submittedOrder._displayStudentName}, মোবাইল: ${submittedOrder._displayPhone}, পরিমাণ: ৳${submittedOrder._displayAmount.toLocaleString()}, TrxID: ${submittedOrder.transactionId || transactionId || "স্ক্রিনশট দিচ্ছি"}। অনুগ্রহ করে সিট কনফার্ম করুন।`
+    );
+
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center">
-        <div className="text-center">
-          <div className="mb-4 flex justify-center">
-            <div className="w-12 h-12 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin" />
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50/40 py-12 px-4 flex items-center justify-center">
+        <div className="max-w-xl w-full bg-white rounded-3xl shadow-xl border border-slate-200 p-6 sm:p-10 text-center space-y-6">
+          <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-9 h-9" />
           </div>
-          <p className="text-slate-600 font-medium">Loading checkout...</p>
+          <div>
+            <span className="inline-block px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-black uppercase tracking-wider mb-2">
+              {language === "bn" ? "৩০ মিনিটে ম্যানুয়াল ভেরিফিকেশন" : "Manual Verification Within 30 Minutes"}
+            </span>
+            <h1 className="text-2xl sm:text-3xl font-black text-slate-900">
+              {language === "bn" ? "আপনার অর্ডারটি সফলভাবে জমা হয়েছে!" : "Order Submitted Successfully!"}
+            </h1>
+            <p className="text-sm text-slate-600 mt-2">
+              {language === "bn"
+                ? "পেমেন্ট ম্যানুয়ালি যাচাই করে ৩০ মিনিটে কনফার্মেশন দেওয়া হয়। পেমেন্ট কনফার্ম হলে সিট নম্বরসহ মেসেজ পাবেন।"
+                : "Our team verifies manual payments within 30 minutes (9 AM – 9 PM). You will receive confirmation with your seat number shortly."}
+            </p>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-left space-y-2 text-sm">
+            <div className="flex justify-between">
+              <span className="text-slate-500">{language === "bn" ? "অর্ডার আইডি:" : "Order ID:"}</span>
+              <span className="font-mono font-bold text-slate-900">#{String(submittedOrder._id).slice(-8).toUpperCase()}</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500">{language === "bn" ? "কোর্স / প্যাকেজ:" : "Program:"}</span>
+              <span className="font-bold text-slate-900 text-right">{submittedOrder._displayTitle}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">{language === "bn" ? "শিক্ষার্থী:" : "Student:"}</span>
+              <span className="font-semibold text-slate-900">{submittedOrder._displayStudentName} ({submittedOrder._displayAgeOrClass})</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-500">{language === "bn" ? "মোট পরিমাণ:" : "Amount:"}</span>
+              <span className="font-black text-blue-600">৳{Number(submittedOrder._displayAmount).toLocaleString()}</span>
+            </div>
+            {(submittedOrder.transactionId || transactionId) && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">TrxID:</span>
+                <span className="font-mono font-bold text-slate-900">{submittedOrder.transactionId || transactionId}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <a
+              href={whatsappConfirmUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full py-3.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm flex items-center justify-center gap-2 shadow-md transition"
+            >
+              <MessageCircle className="w-5 h-5" />
+              <span>
+                {language === "bn"
+                  ? "দ্রুত কনফার্মেশনের জন্য WhatsApp-এ মেসেজ দিন"
+                  : "Send Order & TrxID on WhatsApp"}
+              </span>
+            </a>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => generateOrderReceiptPdf(receiptPayload)}
+                className="w-full py-3 px-4 rounded-xl border-2 border-blue-600 text-blue-700 hover:bg-blue-50 font-bold text-sm flex items-center justify-center gap-2 transition"
+              >
+                <Download className="w-4 h-4" />
+                <span>{language === "bn" ? "রসিদ ডাউনলোড (PDF)" : "Download Receipt (PDF)"}</span>
+              </button>
+
+              <Link
+                href={isAuthenticated ? "/student/orders" : "/courses"}
+                className="w-full py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-2 transition"
+              >
+                <span>{isAuthenticated ? (language === "bn" ? "আমার অর্ডার দেখুন" : "View My Orders") : (language === "bn" ? "কোর্স পেজে ফিরুন" : "Back to Courses")}</span>
+              </Link>
+            </div>
+          </div>
         </div>
       </div>
     );
   }
 
-  if ((planType === "single" && !courseData) || !userData) {
+  if (loading) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 flex items-center justify-center p-4">
-        <div className="text-center">
-          <p className="text-slate-600 mb-4">{planType === "single" ? "Course data not found" : "User data not found"}</p>
-          <Link
-            href="/courses"
-            className="inline-block px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition"
-          >
-            Back to Courses
-          </Link>
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 py-10 px-4">
+        <div className="max-w-6xl mx-auto animate-pulse grid lg:grid-cols-3 gap-8">
+          <div className="lg:col-span-2 space-y-6">
+            <div className="h-44 bg-white rounded-2xl border border-slate-200 p-6" />
+            <div className="h-64 bg-white rounded-2xl border border-slate-200 p-6" />
+          </div>
+          <div className="h-80 bg-white rounded-2xl border border-slate-200 p-6" />
+        </div>
+      </div>
+    );
+  }
+
+  if ((planType === "single" || planType === "combo") && !courseData) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 py-12 px-4 flex items-center justify-center">
+        <div className="max-w-2xl w-full bg-white rounded-3xl border border-slate-200 shadow-lg p-6 sm:p-8 space-y-6 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+            <Package className="w-7 h-7" />
+          </div>
+          <div>
+            <h2 className="text-xl sm:text-2xl font-black text-slate-900">
+              {language === "bn" ? "অনুগ্রহ করে আপনার কোর্সটি নির্বাচন করুন" : "Select a Course or Bundle to Continue"}
+            </h2>
+            <p className="text-sm text-slate-600 mt-1">
+              {language === "bn"
+                ? "চেকআউটে নির্ধারিত কোর্সের তথ্য স্বয়ংক্রিয়ভাবে পাওয়া যায়নি। নিচ থেকে সরাসরি আপনার পছন্দের কোর্সটি বেছে নিন:"
+                : "We could not restore your selected item automatically. Pick your course below to continue directly to payment:"}
+            </p>
+          </div>
+
+          {fallbackCourses.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+              {fallbackCourses.map((c: any) => {
+                const p = getCoursePricing(c);
+                return (
+                  <button
+                    key={c._id}
+                    type="button"
+                    onClick={() => {
+                      const nextUrl = `/checkout?plan=single&courseId=${c._id}`;
+                      saveCheckoutSelection({ plan: "single", courseId: c._id, url: nextUrl });
+                      router.replace(nextUrl);
+                    }}
+                    className="p-4 rounded-2xl border-2 border-slate-200 hover:border-blue-500 bg-slate-50/70 hover:bg-blue-50/40 transition text-left space-y-1"
+                  >
+                    <p className="font-bold text-slate-900 text-sm">{c.title}</p>
+                    <p className="text-xs text-slate-500">Starts 10 Jan 2027 • Up to 15 Students</p>
+                    <p className="text-base font-black text-blue-600 pt-1">৳{p.effectivePrice.toLocaleString()}</p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-sm hover:bg-slate-50"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>{language === "bn" ? "রিলোড করুন" : "Retry"}</span>
+            </button>
+            <Link
+              href="/courses"
+              className="inline-block px-6 py-2.5 bg-blue-600 text-white font-bold text-sm rounded-xl hover:bg-blue-700 transition"
+            >
+              {language === "bn" ? "সব কোর্স দেখুন" : "Browse All Courses"}
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -1002,40 +1469,37 @@ export default function CheckoutPage() {
 
                   {/* What's In The Box Grid */}
                   <div className="mb-6">
-                    <div className="flex items-center gap-2 mb-3">
-                      <Package size={18} className="text-blue-600" />
-                      <h4 className="text-sm md:text-base font-bold text-slate-900">
-                        {language === "bn" ? "বক্সে যা যা থাকছে (৮টি মূল উপাদান):" : "What's in the Box (8 Core Modules):"}
-                      </h4>
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2">
+                        <Package size={18} className="text-blue-600" />
+                        <h4 className="text-sm md:text-base font-bold text-slate-900">
+                          {language === "bn" ? 'অফিসিয়াল "ROBOT BOX" কিট তালিকা:' : 'Official "ROBOT BOX" Component List:'}
+                        </h4>
+                      </div>
+                      <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                        {language === "bn" ? "৩২টি লেকচারের সব উপকরণ" : "100% Self-Contained"}
+                      </span>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {KIT_COMPONENTS.map((item, idx) => {
-                        const IconComponent = item.icon;
-                        return (
-                          <div 
-                            key={idx}
-                            className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 hover:bg-blue-50/50 border border-slate-200/70 transition"
-                          >
-                            <div className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center flex-shrink-0 mt-0.5 text-blue-600">
-                              <IconComponent className="w-4 h-4 text-blue-600" />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-1 mb-0.5">
-                              <h5 className="text-xs md:text-sm font-bold text-slate-900 truncate">
-                                {language === "bn" ? item.nameBn : item.nameEn}
-                              </h5>
-                              <span className="text-[10px] font-semibold text-blue-700 bg-blue-100/80 px-2 py-0.5 rounded flex-shrink-0">
-                                {language === "bn" ? item.tagBn : item.tagEn}
-                              </span>
-                            </div>
-                              <p className="text-[11px] text-slate-600 leading-snug">
-                                {language === "bn" ? item.descBn : item.descEn}
-                              </p>
-                            </div>
+                      {OFFICIAL_ROBOT_BOX_COMPONENTS.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-start justify-between gap-2 p-3 rounded-xl bg-slate-50 hover:bg-blue-50/50 border border-slate-200/70 transition"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-black text-blue-700 uppercase tracking-wide">
+                              {language === "bn" ? item.categoryBn : item.categoryEn}
+                            </p>
+                            <p className="text-xs text-slate-800 font-semibold leading-snug mt-0.5">
+                              {language === "bn" ? item.specsBn : item.specsEn}
+                            </p>
                           </div>
-                        );
-                      })}
+                          <span className="text-[10px] font-bold text-slate-600 bg-white border border-slate-200 px-2 py-0.5 rounded shrink-0">
+                            {language === "bn" ? item.highlightBn : item.highlightEn}
+                          </span>
+                        </div>
+                      ))}
                     </div>
                   </div>
 
@@ -1133,13 +1597,24 @@ export default function CheckoutPage() {
                         {courseData?.title}
                       </h3>
                       {courseData?.category && (
-                        <p className="text-sm text-slate-600 mt-1">{courseData.category.name}</p>
+                        <p className="text-sm text-slate-600 mt-0.5">{courseData.category.name}</p>
                       )}
-                      {courseData?.level && (
-                        <p className="text-xs text-slate-500 mt-1 capitalize">
-                          {language === "bn" ? "লেভেল:" : "Level:"} {courseData.level}
-                        </p>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold border border-blue-100">
+                          <Calendar size={12} />
+                          {language === "bn" ? `শুরু: ${batchInfo.startDateBn}` : `Starts ${batchInfo.startDateEn}`}
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 font-bold border border-purple-100">
+                          <Clock size={12} />
+                          {language === "bn" ? batchInfo.scheduleBn : batchInfo.scheduleEn}
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 font-bold border border-amber-200">
+                          <Users size={12} />
+                          {language === "bn"
+                            ? `${batchInfo.seatsLeft}টি সিট বাকি`
+                            : `${batchInfo.seatsLeft} seats left`}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="text-right flex-shrink-0">
@@ -1148,14 +1623,14 @@ export default function CheckoutPage() {
                     </div>
                   </div>
 
-                  {/* Robotics Starter Kit Add-on Option */}
+                  {/* Robotics Course vs Bundle Selector */}
                   {isRoboticsCourse && (
                     <div className="mt-6 rounded-2xl border-2 border-blue-200 bg-gradient-to-br from-blue-50/80 to-indigo-50/50 p-4 sm:p-5 space-y-3">
                       <label className="flex items-start gap-3 cursor-pointer select-none">
                         <input
                           type="checkbox"
-                          checked={includeRoboticsKit}
-                          onChange={(e) => setKitOption(e.target.checked ? "addon" : "none")}
+                          checked={kitOption === "bundle"}
+                          onChange={(e) => setKitOption(e.target.checked ? "bundle" : "none")}
                           className="mt-1 h-5 w-5 rounded border-blue-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                         />
                         <div className="flex-1 min-w-0">
@@ -1164,8 +1639,8 @@ export default function CheckoutPage() {
                               <Package size={17} className="text-blue-600 flex-shrink-0" />
                               <span>
                                 {language === "bn"
-                                  ? `রোবোটিক্স স্টার্টার কিট যোগ করুন — ৳${resolvedKitPrice.toLocaleString()}`
-                                  : `Add Robotics Starter Kit — BDT ${resolvedKitPrice.toLocaleString()}`}
+                                  ? `কোর্স + রোবোটিক্স স্টার্টার কিট বান্ডেল — ৳${roboticsBundleTotal.toLocaleString()}`
+                                  : `Course + Robotics Starter Kit Bundle — BDT ${roboticsBundleTotal.toLocaleString()}`}
                               </span>
                             </span>
                             <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-0.5 rounded-full">
@@ -1174,13 +1649,13 @@ export default function CheckoutPage() {
                           </div>
                           <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
                             {language === "bn"
-                              ? "বি.দ্র.: শিক্ষার্থীর বাসায় আগে থেকেই যন্ত্রাংশ না থাকলে হাতে-কলমে প্র্যাকটিক্যাল ক্লাসের জন্য এই কিটটি প্রয়োজন হবে।"
-                              : "Note: The Robotics Starter Kit is required for hands-on practical classes if the student does not already have the components at home."}
+                              ? "বি.দ্র.: শিক্ষার্থীর বাসায় আগে থেকেই যন্ত্রাংশ না থাকলে হাতে-কলমে প্র্যাকটিক্যাল ক্লাসের জন্য এই কিট বান্ডেলটি প্রয়োজন হবে।"
+                              : "Note: The Robotics Starter Kit bundle is required for hands-on practical classes if the student does not already have the components at home."}
                           </p>
                         </div>
                       </label>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                         <button
                           type="button"
                           onClick={() => setKitOption("none")}
@@ -1195,26 +1670,6 @@ export default function CheckoutPage() {
                           </p>
                           <p className="text-sm font-black text-slate-900 mt-0.5">
                             ৳{planPrice.toLocaleString()}
-                          </p>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setKitOption("addon")}
-                          className={`p-3 rounded-xl border text-left transition-all ${
-                            kitOption === "addon"
-                              ? "bg-white border-blue-600 ring-2 ring-blue-100 shadow-sm"
-                              : "bg-white/70 border-slate-200 hover:border-blue-300"
-                          }`}
-                        >
-                          <p className="text-[11px] font-bold text-blue-700 uppercase">
-                            {language === "bn" ? "+ কিট অ্যাড-অন" : "+ Starter Kit"}
-                          </p>
-                          <p className="text-sm font-black text-slate-900 mt-0.5">
-                            ৳{(planPrice + resolvedKitPrice).toLocaleString()}
-                            <span className="block text-[11px] font-semibold text-slate-500">
-                              (+BDT {resolvedKitPrice.toLocaleString()})
-                            </span>
                           </p>
                         </button>
 
@@ -1317,9 +1772,7 @@ export default function CheckoutPage() {
                     {includeRoboticsKit && (
                       <div className="flex justify-between text-slate-700">
                         <span>
-                          {kitOption === "bundle"
-                            ? (language === "bn" ? "রোবোটিক্স কিট (বান্ডেল প্যাকেজ)" : "Robotics Starter Kit (Bundle)")
-                            : (language === "bn" ? "রোবোটিক্স স্টার্টার কিট অ্যাড-অন" : "Robotics Starter Kit Add-on")}
+                          {language === "bn" ? "রোবোটিক্স কিট (বান্ডেল প্যাকেজ)" : "Robotics Starter Kit (Bundle)"}
                         </span>
                         <span className="font-semibold text-blue-700">+৳{kitAddonAmount.toLocaleString()}</span>
                       </div>
@@ -1364,59 +1817,235 @@ export default function CheckoutPage() {
               )}
             </div>
 
-            {/* User Information Card */}
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-8">
-              <h2 className="text-xl font-bold text-slate-900 mb-6">
-                {language === "bn" ? "বিলিং তথ্য" : "Billing Information"}
-              </h2>
-
-              <div className="space-y-4">
+            {/* Step 1: Student Details & One-Step Express Checkout / Sign-in */}
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-8 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
                 <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    {language === "bn" ? "পুরো নাম" : "Full Name"}
-                  </label>
-                  <input
-                    type="text"
-                    value={userData.name}
-                    disabled
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 cursor-not-allowed"
-                  />
+                  <span className="text-[11px] font-black uppercase tracking-wider text-blue-600 bg-blue-50 px-2.5 py-0.5 rounded-full">
+                    {language === "bn" ? "ধাপ ১" : "Step 1"}
+                  </span>
+                  <h2 className="text-xl font-bold text-slate-900 mt-1">
+                    {language === "bn" ? "শিক্ষার্থী ও অভিভাবকের তথ্য" : "Student & Parent Details"}
+                  </h2>
                 </div>
 
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    {language === "bn" ? "ইমেইল ঠিকানা" : "Email Address"}
-                  </label>
-                  <input
-                    type="email"
-                    value={userData.email}
-                    disabled
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 cursor-not-allowed"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-slate-700 mb-2">
-                    {language === "bn" ? "ফোন নম্বর" : "Phone Number"}
-                  </label>
-                  <input
-                    type="tel"
-                    value={userData.phone}
-                    disabled
-                    className="w-full px-4 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 cursor-not-allowed"
-                  />
-                </div>
-
-                <p className="text-xs text-slate-500 mt-4">
-                  {language === "bn" 
-                    ? "আপনার প্রোফাইল থেকে সংগৃহীত। পরিবর্তন করতে চাইলে প্রোফাইল সেটিংস আপডেট করুন।" 
-                    : "Information retrieved from your profile. To change, please update your profile settings."}
-                </p>
+                {!isAuthenticated && (
+                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setAuthMode("express")}
+                      className={`px-3 py-1.5 rounded-lg transition ${
+                        authMode === "express" ? "bg-white text-blue-600 shadow-xs" : "text-slate-600"
+                      }`}
+                    >
+                      {language === "bn" ? "নতুন অভিভাবক / দ্রুত এনরোল" : "New Parent (Guest)"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAuthMode("signin")}
+                      className={`px-3 py-1.5 rounded-lg transition ${
+                        authMode === "signin" ? "bg-white text-blue-600 shadow-xs" : "text-slate-600"
+                      }`}
+                    >
+                      {language === "bn" ? "আগে থেকেই অ্যাকাউন্ট আছে" : "Sign In"}
+                    </button>
+                  </div>
+                )}
               </div>
+
+              {!isAuthenticated && authMode === "signin" ? (
+                <div className="space-y-4 bg-slate-50 border border-slate-200 rounded-2xl p-4 sm:p-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        {language === "bn" ? "ইমেইল *" : "Email *"}
+                      </label>
+                      <input
+                        type="email"
+                        value={signInEmail}
+                        onChange={(e) => setSignInEmail(e.target.value)}
+                        placeholder="parent@example.com"
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        {language === "bn" ? "পাসওয়ার্ড *" : "Password *"}
+                      </label>
+                      <input
+                        type="password"
+                        value={signInPassword}
+                        onChange={(e) => setSignInPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleInlineSignIn}
+                      disabled={signingIn}
+                      className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm disabled:opacity-60"
+                    >
+                      {signingIn
+                        ? (language === "bn" ? "লগইন হচ্ছে..." : "Signing in...")
+                        : (language === "bn" ? "লগইন করে চালিয়ে যান" : "Sign In & Continue")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const qs = new URLSearchParams();
+                        qs.set("plan", planType);
+                        if (courseId) qs.set("courseId", courseId);
+                        if (comboId) qs.set("comboId", comboId);
+                        if (isRoboticsCourse && kitOption !== "none") qs.set("kit", kitOption);
+                        saveCheckoutSelection({
+                          plan: planType,
+                          courseId: courseId || undefined,
+                          comboId: comboId || undefined,
+                          kit: isRoboticsCourse ? kitOption : undefined,
+                          url: `/checkout?${qs.toString()}`,
+                        });
+                        loginWithGoogle();
+                      }}
+                      className="px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-sm hover:bg-slate-50"
+                    >
+                      {language === "bn" ? "গুগল দিয়ে সাইন-ইন" : "Continue with Google"}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                        {language === "bn" ? "শিক্ষার্থীর পুরো নাম *" : "Student Full Name *"}
+                      </label>
+                      <div className="relative">
+                        <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="text"
+                          value={studentDetails.studentName}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setStudentDetails((prev) => ({ ...prev, studentName: val }));
+                            setDeliveryAddress((prev) => ({ ...prev, name: prev.name || val }));
+                          }}
+                          placeholder={language === "bn" ? "যেমন: আয়ান রহমান" : "e.g., Ayan Rahman"}
+                          className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                        {language === "bn" ? "বয়স বা শ্রেণি *" : "Student Age / Class *"}
+                      </label>
+                      <input
+                        type="text"
+                        value={studentDetails.studentAgeOrClass}
+                        onChange={(e) => setStudentDetails((prev) => ({ ...prev, studentAgeOrClass: e.target.value }))}
+                        placeholder={language === "bn" ? "যেমন: বয়স ১৩ / ৭ম শ্রেণি" : "e.g., Age 13 / Class 7"}
+                        className="w-full px-4 py-2.5 border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                        {language === "bn" ? "অভিভাবকের মোবাইল / WhatsApp নম্বর *" : "Parent Mobile / WhatsApp Number *"}
+                      </label>
+                      <div className="relative">
+                        <Phone size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                        <input
+                          type="tel"
+                          value={studentDetails.parentPhone}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setStudentDetails((prev) => ({ ...prev, parentPhone: val }));
+                            setDeliveryAddress((prev) => ({ ...prev, phone: prev.phone || val }));
+                          }}
+                          placeholder="017XXXXXXXX"
+                          className="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none"
+                        />
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        {language === "bn"
+                          ? "পেমেন্ট কনফার্মেশনের পর এই WhatsApp নম্বরে সিট নম্বর পাঠানো হবে।"
+                          : "Seat number & class link will be sent to this WhatsApp number."}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                        {language === "bn" ? "ইমেইল (ঐচ্ছিক — রসিদের জন্য)" : "Email (Optional — for Receipt & OTP)"}
+                      </label>
+                      <div className="flex gap-2">
+                        <div className="relative flex-1">
+                          <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="email"
+                            value={studentDetails.parentEmail}
+                            onChange={(e) => {
+                              setStudentDetails((prev) => ({ ...prev, parentEmail: e.target.value }));
+                              setOtpVerified(false);
+                              setOtpSent(false);
+                            }}
+                            placeholder="parent@example.com"
+                            className="w-full pl-10 pr-3 py-2.5 border border-slate-300 rounded-lg text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none"
+                          />
+                        </div>
+                        {!isAuthenticated && studentDetails.parentEmail.includes("@") && !otpVerified && (
+                          <button
+                            type="button"
+                            onClick={handleSendCheckoutOtp}
+                            disabled={otpSending}
+                            className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0 hover:bg-slate-700 disabled:opacity-50"
+                          >
+                            {otpSending ? "..." : (language === "bn" ? "OTP নিন" : "Send OTP")}
+                          </button>
+                        )}
+                      </div>
+
+                      {!isAuthenticated && otpSent && !otpVerified && (
+                        <div className="flex items-center gap-2 mt-2">
+                          <div className="relative flex-1">
+                            <KeyRound size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                            <input
+                              type="text"
+                              maxLength={6}
+                              value={otpCode}
+                              onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ""))}
+                              placeholder={language === "bn" ? "৬ ডিজিটের OTP লিখুন" : "6-digit OTP"}
+                              className="w-full pl-9 pr-3 py-2 border border-blue-300 rounded-lg text-sm font-mono"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleVerifyCheckoutOtp}
+                            disabled={otpVerifying}
+                            className="px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-700"
+                          >
+                            {otpVerifying ? "..." : (language === "bn" ? "যাচাই" : "Verify")}
+                          </button>
+                        </div>
+                      )}
+                      {otpVerified && (
+                        <p className="text-[11px] font-bold text-emerald-700 mt-1 flex items-center gap-1">
+                          <CheckCircle2 size={12} />
+                          <span>{language === "bn" ? "ইমেইল ভেরিফায়েড" : "Email verified"}</span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Delivery Address Card (for kit, quarterly, and course + robotics kit orders) */}
-            {(planType === "kit" || planType === "quarterly" || includeRoboticsKit) && (
+            {/* Delivery Address Card (for kit items only) */}
+            {(planType === "kit" || planType === "quarterly" || planType === "combo" || includeRoboticsKit) && (
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-8">
                 <div className="flex items-center justify-between mb-6">
                   <h2 className="text-xl font-bold text-slate-900">
@@ -1542,30 +2171,100 @@ export default function CheckoutPage() {
                 </select>
               </div>
 
-              {/* Show selected payment method details */}
-              {selectedPaymentMethod && paymentMethods.find(m => m._id === selectedPaymentMethod) && (
-                <div className="mt-4 p-4 bg-blue-50 border-2 border-blue-200 rounded-xl">
-                  <div className="flex items-center gap-3 mb-1">
-                    {selectedMethod?.name?.toLowerCase().includes("rocket") && (
-                      <CreditCard size={20} className="text-blue-600" />
-                    )}
-                    {selectedMethod?.name?.toLowerCase().includes("bkash") && (
-                      <Smartphone size={20} className="text-pink-600" />
-                    )}
-                    {selectedMethod?.name?.toLowerCase().includes("bank") && (
-                      <Banknote size={20} className="text-green-600" />
-                    )}
-                    <div>
-                      <h3 className="font-bold text-slate-900">
-                        {selectedMethod?.name}
-                      </h3>
-                      {selectedMethod?.accountNumber && (
-                        <p className="text-sm font-semibold text-slate-700">
-                          {language === "bn" ? "অ্যাকাউন্ট নম্বর:" : "Account Number:"} {selectedMethod?.accountNumber}
-                        </p>
+              {/* Show selected payment method details with Big Copy Button & Auto-filled Amount */}
+              {selectedPaymentMethod && selectedMethod && (
+                <div className="mt-4 p-4 sm:p-5 bg-blue-50 border-2 border-blue-200 rounded-2xl space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      {selectedMethod?.name?.toLowerCase().includes("rocket") && (
+                        <CreditCard size={22} className="text-blue-600" />
                       )}
+                      {selectedMethod?.name?.toLowerCase().includes("bkash") && (
+                        <Smartphone size={22} className="text-pink-600" />
+                      )}
+                      {selectedMethod?.name?.toLowerCase().includes("bank") && (
+                        <Banknote size={22} className="text-green-600" />
+                      )}
+                      <div>
+                        <p className="text-xs font-bold text-blue-700 uppercase">
+                          {language === "bn" ? `${selectedMethod?.name} Send Money নম্বর` : `${selectedMethod?.name} Payment Number`}
+                        </p>
+                        <p className="text-xl sm:text-2xl font-black font-mono text-slate-900 tracking-wide">
+                          {selectedMethod?.accountNumber || "-"}
+                        </p>
+                      </div>
                     </div>
-                    <Check size={20} className="text-blue-600 ml-auto flex-shrink-0" />
+
+                    {selectedMethod?.accountNumber && (
+                      <button
+                        type="button"
+                        onClick={handleCopyPaymentNumber}
+                        className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-sm shadow-md active:scale-95 transition"
+                      >
+                        {copiedAccount ? <Check size={16} /> : <Copy size={16} />}
+                        <span>
+                          {copiedAccount
+                            ? (language === "bn" ? "নম্বর কপি হয়েছে!" : "Copied!")
+                            : (language === "bn" ? "নম্বর কপি করুন" : "Copy Number")}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Step-by-step Bangla/English Manual Payment Guide */}
+                  <div className="bg-white rounded-xl border border-blue-100 p-4 space-y-2.5 text-xs sm:text-sm text-slate-700">
+                    <p className="font-black text-slate-900 flex items-center gap-2">
+                      <Shield size={16} className="text-blue-600" />
+                      <span>
+                        {language === "bn"
+                          ? `${selectedMethod?.name}-এ পেমেন্ট করার ৪টি সহজ ধাপ:`
+                          : `4 Easy Steps to Pay via ${selectedMethod?.name}:`}
+                      </span>
+                    </p>
+                    <ol className="space-y-1.5 list-decimal list-inside">
+                      <li>
+                        {language === "bn"
+                          ? `আপনার ফোনের ${selectedMethod?.name} অ্যাপ ওপেন করে "Send Money" অপশনে যান।`
+                          : `Open your ${selectedMethod?.name} app and select "Send Money" (or Bank Transfer).`}
+                      </li>
+                      <li>
+                        {language === "bn"
+                          ? `উপরের নম্বরটি (${selectedMethod?.accountNumber}) কপি করে বসান।`
+                          : `Paste the copied recipient number (${selectedMethod?.accountNumber}).`}
+                      </li>
+                      <li>
+                        {language === "bn"
+                          ? `সঠিক পরিমাণ লিখুন: `
+                          : `Enter exact auto-calculated amount: `}
+                        <strong className="text-blue-700 font-black">৳{finalPrice.toLocaleString()}</strong>
+                      </li>
+                      <li>
+                        {language === "bn"
+                          ? `পেমেন্ট শেষে কনফার্মেশন মেসেজের ট্রানজেকশন আইডি (TrxID) নিচে বসিয়ে অর্ডার সাবমিট করুন।`
+                          : `After sending, copy the TrxID from your confirmation SMS/App and enter it below.`}
+                      </li>
+                    </ol>
+
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg">
+                        <Clock size={14} />
+                        {language === "bn"
+                          ? "পেমেন্ট ম্যানুয়ালি যাচাই করে ৩০ মিনিটে কনফার্মেশন দেওয়া হয়।"
+                          : "Verified manually within 30 minutes (9 AM – 9 PM BD)."}
+                      </span>
+
+                      <a
+                        href={buildWhatsAppOrderUrl(
+                          `আমি "${courseData?.title || planType}" (৳${finalPrice.toLocaleString()}) পেমেন্ট করছি। শিক্ষার্থী: ${studentDetails.studentName || "-"}, মোবাইল: ${studentDetails.parentPhone || senderNumber || "-"}, TrxID: ${transactionId || "___"}`
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition"
+                      >
+                        <MessageCircle size={14} />
+                        <span>{language === "bn" ? "WhatsApp-এ সাহায্য / স্ক্রিনশট দিন" : "Send on WhatsApp"}</span>
+                      </a>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1807,19 +2506,54 @@ export default function CheckoutPage() {
                     </div>
                   )}
 
-                  {/* Transaction ID Field */}
+                  {/* Transaction ID Field + "TrxID কোথায় পাবেন?" Help Image/Diagram */}
                   <div>
-                    <label className="block text-sm font-semibold text-slate-700 mb-2">
-                      {isBankTransfer
-                        ? (language === "bn" ? "ট্রানজেকশন আইডি (TrxID) / রেফারেন্স (ঐচ্ছিক)" : "Transaction ID / Reference (Optional)")
-                        : (language === "bn" ? "ট্রানজেকশন আইডি (TrxID) *" : "Transaction ID (TrxID) *")}
-                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <label className="block text-sm font-semibold text-slate-700">
+                        {isBankTransfer
+                          ? (language === "bn" ? "ট্রানজেকশন আইডি (TrxID) / রেফারেন্স (ঐচ্ছিক)" : "Transaction ID / Reference (Optional)")
+                          : (language === "bn" ? "ট্রানজেকশন আইডি (TrxID) *" : "Transaction ID (TrxID) *")}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowTrxHelp((v) => !v)}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:underline"
+                      >
+                        <HelpCircle size={14} />
+                        <span>{language === "bn" ? "TrxID কোথায় পাবেন?" : "Where to find TrxID?"}</span>
+                      </button>
+                    </div>
+
+                    {showTrxHelp && (
+                      <div className="mb-3 p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-slate-700 space-y-2">
+                        <p className="font-bold text-amber-950">
+                          {language === "bn"
+                            ? "bKash / Nagad অ্যাপ ও SMS-এ TrxID চেনার উপায়:"
+                            : "How to spot your TrxID in bKash / Nagad SMS or App:"}
+                        </p>
+                        <div className="bg-white rounded-lg border border-amber-200 p-3 font-mono text-[11px] leading-relaxed">
+                          <p className="text-slate-500">SMS / App Receipt Example:</p>
+                          <p>
+                            Send Money Tk {finalPrice.toLocaleString()} to {selectedMethod?.accountNumber || "01917046911"} successful. Fee Tk 0.00.{" "}
+                            <span className="bg-amber-200 text-slate-950 font-black px-1.5 py-0.5 rounded">
+                              TrxID 9K8A7B6C5D
+                            </span>
+                          </p>
+                        </div>
+                        <p className="text-slate-600">
+                          {language === "bn"
+                            ? "লাল/হলুদ চিহ্নিত ৮-১০ অক্ষরের ইংরেজি কোডটি (যেমন: 9K8A7B6C5D) কপি করে নিচের ঘরে বসান।"
+                            : "Copy the 8–10 character alphanumeric code right after \"TrxID\" and paste it below."}
+                        </p>
+                      </div>
+                    )}
+
                     <input
                       type="text"
-                      placeholder={language === "bn" ? "যেমন: TXN987654321" : "e.g., TXN987654321"}
+                      placeholder={language === "bn" ? "যেমন: 9K8A7B6C5D" : "e.g., 9K8A7B6C5D"}
                       value={transactionId}
                       onChange={(e) => setTransactionId(e.target.value)}
-                      className="w-full px-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-slate-900 uppercase"
+                      className="w-full px-4 py-3 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-slate-900 uppercase font-mono"
                     />
                     <p className="text-xs text-slate-500 mt-1">
                       {isBankTransfer
@@ -1944,26 +2678,41 @@ export default function CheckoutPage() {
 
                 <div className="space-y-3 mb-6 pb-6 border-b border-slate-200 text-sm">
                   <div className="flex justify-between text-slate-700">
-                    <span>{language === "bn" ? "সাবটোটাল" : "Subtotal"}</span>
+                    <span>{language === "bn" ? "কোর্স / প্ল্যান ফি" : "Course / Plan Fee"}</span>
                     <span className="font-semibold">৳{planPrice.toLocaleString()}</span>
                   </div>
-                  {(planType === "kit" || planType === "quarterly") && (
+                  {includeRoboticsKit && (
+                    <div className="flex justify-between text-slate-700">
+                      <span>
+                        {language === "bn" ? "রোবটিক্স কিট (বান্ডেল)" : "Robotics Kit (Bundle)"}
+                      </span>
+                      <span className="font-semibold text-blue-700">+৳{kitAddonAmount.toLocaleString()}</span>
+                    </div>
+                  )}
+                  {(planType === "kit" || planType === "quarterly" || planType === "combo" || includeRoboticsKit) && (
                     <div className="flex justify-between text-slate-700">
                       <span>{language === "bn" ? "সারাদেশে কুরিয়ার ডেলিভারি" : "Nationwide Courier Delivery"}</span>
                       <span className="font-bold text-emerald-600">{language === "bn" ? "ফ্রি (৳০)" : "FREE (৳0)"}</span>
                     </div>
                   )}
                   <div className="flex justify-between text-slate-700">
-                    <span>{language === "bn" ? "ছাড়" : "Discount"}</span>
-                    <span className="font-semibold text-emerald-600">৳0</span>
+                    <span>{language === "bn" ? "কুপন ছাড়" : "Coupon Discount"}</span>
+                    <span className="font-semibold text-emerald-600">
+                      {couponDiscount > 0 ? `-৳${couponDiscount.toLocaleString()}` : "৳0"}
+                    </span>
                   </div>
                 </div>
 
                 <div className="mb-6">
                   <div className="flex justify-between items-baseline">
                     <span className="text-slate-700 font-bold">{language === "bn" ? "মোট প্রদেয়" : "Total Amount"}</span>
-                    <span className="text-3xl font-black text-blue-600">৳{planPrice.toLocaleString()}</span>
+                    <span className="text-3xl font-black text-blue-600">৳{finalPrice.toLocaleString()}</span>
                   </div>
+                  <p className="text-[11px] font-semibold text-emerald-700 mt-1">
+                    {language === "bn"
+                      ? "পেমেন্ট ম্যানুয়ালি যাচাই করে ৩০ মিনিটে কনফার্মেশন দেওয়া হয়।"
+                      : "Verified manually within 30 minutes (9 AM – 9 PM BD)."}
+                  </p>
                 </div>
 
                 <button
@@ -1973,6 +2722,9 @@ export default function CheckoutPage() {
                     submitting ||
                     !agreeTerms ||
                     !selectedPaymentMethod ||
+                    !studentDetails.studentName.trim() ||
+                    !studentDetails.studentAgeOrClass.trim() ||
+                    studentDetails.parentPhone.replace(/\D/g, "").length < 10 ||
                     (isBankTransfer
                       ? !(senderBankDetails.accountName.trim() && senderBankDetails.accountNumber.trim() && senderBankDetails.bankName.trim() && paymentScreenshot)
                       : !(senderNumber.trim() && transactionId.trim()))
@@ -1982,6 +2734,9 @@ export default function CheckoutPage() {
                     submitting ||
                     !agreeTerms ||
                     !selectedPaymentMethod ||
+                    !studentDetails.studentName.trim() ||
+                    !studentDetails.studentAgeOrClass.trim() ||
+                    studentDetails.parentPhone.replace(/\D/g, "").length < 10 ||
                     (isBankTransfer
                       ? !(senderBankDetails.accountName.trim() && senderBankDetails.accountNumber.trim() && senderBankDetails.bankName.trim() && paymentScreenshot)
                       : !(senderNumber.trim() && transactionId.trim()))
@@ -2012,68 +2767,77 @@ export default function CheckoutPage() {
                 )}
               </div>
 
-              {/* Trust Indicators */}
-              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mt-6">
-                <h3 className="font-bold text-slate-900 text-sm mb-4">
-                  {language === "bn" ? "নিরাপদ চেকআউট গ্যারান্টি" : "Secure Checkout Guarantee"}
+              {/* Trust Block Next to Pay Button */}
+              <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 mt-6 space-y-4">
+                <h3 className="font-bold text-slate-900 text-sm">
+                  {language === "bn" ? "কেন অভিভাবকরা আমাদের বিশ্বাস করেন" : "Why Parents Trust Learn & Grow"}
                 </h3>
 
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex-shrink-0">
-                      <Lock size={18} className="text-emerald-600" />
-                    </div>
-                    <span className="text-xs md:text-sm text-slate-700">
-                      {language === "bn" ? "২৫৬-বিট SSL এনক্রিপ্টেড সংযোগ" : "256-bit SSL encrypted connection"}
+                <div className="space-y-2.5 text-xs sm:text-sm text-slate-700">
+                  <div className="flex items-start gap-2.5">
+                    <Shield size={16} className="text-emerald-600 flex-shrink-0 mt-0.5" />
+                    <span>
+                      {language === "bn" ? "৭ দিনের ১০০% মানি-ব্যাক গ্যারান্টি" : "7-Day 100% Money-Back Guarantee"}
                     </span>
                   </div>
-
-                  <div className="flex items-center gap-3">
-                    <div className="flex-shrink-0">
-                      <Shield size={18} className="text-blue-600" />
-                    </div>
-                    <span className="text-xs md:text-sm text-slate-700">
-                      {language === "bn" ? "১০০% নিরাপদ পেমেন্ট ভেরিফিকেশন" : "100% Secure payment verification"}
+                  <div className="flex items-start gap-2.5">
+                    <CheckCircle2 size={16} className="text-blue-600 flex-shrink-0 mt-0.5" />
+                    <span>
+                      {language === "bn" ? "পেমেন্ট কনফার্ম হলে সিট নম্বরসহ মেসেজ পাবেন" : "Confirmation with seat number sent after verification"}
                     </span>
                   </div>
-
-                  <div className="flex items-center gap-3">
-                    <div className="flex-shrink-0">
-                      <Check size={18} className="text-emerald-600" />
-                    </div>
-                    <span className="text-xs md:text-sm text-slate-700">
-                      {language === "bn" ? "৭ দিনের পার্টস রিপ্লেসমেন্ট নিশ্চয়তা" : "7-Day component replacement guarantee"}
+                  <div className="flex items-start gap-2.5">
+                    <Check size={16} className="text-emerald-600 flex-shrink-0 mt-0.5" />
+                    <span>
+                      {language === "bn" ? "৭ দিনের পার্টস রিপ্লেসমেন্ট ওয়ারেন্টি" : "7-Day hardware component replacement"}
                     </span>
                   </div>
                 </div>
 
-                <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-center gap-1.5 text-xs text-slate-500 text-center">
-                  <Lock size={12} className="text-slate-400 inline" />
-                  <span>
-                    {language === "bn" 
-                      ? "আপনার তথ্য সম্পূর্ণ সুরক্ষিত ও এনক্রিপ্টেড।" 
-                      : "This is a secure page. Your information is protected."}
-                  </span>
+                {/* Teachers Showcase */}
+                <div className="pt-3 border-t border-slate-100">
+                  <p className="text-[11px] font-bold uppercase text-slate-400 mb-2">
+                    {language === "bn" ? "ক্লাস পরিচালনায় আমাদের শিক্ষকবৃন্দ" : "Your Live Class Mentors"}
+                  </p>
+                  <div className="flex flex-col gap-2">
+                    {[
+                      { name: "Md Jabed Hosen", role: "Python & AI Lead", img: "/images/tutors/tutor-jabed.png" },
+                      { name: "Md. Tanvir Hassan", role: "Robotics & Arduino Lead", img: "/images/tutors/tutor-tanvir.png" },
+                      { name: "Tasnim Jahan Tonni", role: "Coding Mentor", img: "/images/tutors/tutor-tonni.png" },
+                    ].map((t) => (
+                      <div key={t.name} className="flex items-center gap-2.5">
+                        <img
+                          src={t.img}
+                          alt={t.name}
+                          className="w-8 h-8 rounded-full object-cover border border-blue-200 bg-slate-100"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = "/logo.png";
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800 truncate">{t.name}</p>
+                          <p className="text-[11px] text-slate-500 truncate">{t.role}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              {/* Need Help */}
-              <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl border border-blue-200 p-5 mt-6">
-                <p className="text-sm font-bold text-blue-900 mb-1">
-                  {language === "bn" ? "সাহায্য প্রয়োজন?" : "Need Assistance?"}
-                </p>
-                <p className="text-xs text-blue-800 mb-3 leading-relaxed">
-                  {language === "bn" 
-                    ? "পেমেন্ট বা ডেলিভারি নিয়ে যেকোনো প্রশ্নে সরাসরি আমাদের সাপোর্ট টিমে নক দিন।"
-                    : "Have questions about payment or delivery? Our dedicated support team is ready to help."}
-                </p>
-                <a
-                  href="/contact"
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 hover:text-blue-800 bg-white px-3 py-1.5 rounded-lg border border-blue-200 shadow-xs transition"
-                >
-                  <Headphones size={14} />
-                  <span>{language === "bn" ? "সাপোর্টে যোগাযোগ করুন →" : "Contact Support →"}</span>
-                </a>
+                {/* WhatsApp Helpline */}
+                <div className="pt-3 border-t border-slate-100">
+                  <a
+                    href={buildWhatsAppOrderUrl(
+                      `আসসালামু আলাইকুম, আমি "${courseData?.title || planType}" (৳${finalPrice.toLocaleString()}) অর্ডার করা নিয়ে কথা বলতে চাই।`
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs flex items-center justify-center gap-2 transition"
+                  >
+                    <MessageCircle size={15} className="text-emerald-600" />
+                    <span>WhatsApp: {WHATSAPP_DISPLAY_NUMBER}</span>
+                  </a>
+                </div>
               </div>
             </div>
           </div>

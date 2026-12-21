@@ -29,8 +29,16 @@ import {
 } from "@nextui-org/react";
 import { useRouter } from "next/navigation";
 import { toast } from "react-toastify";
-import { useGetAllOrdersQuery, useApproveOrderMutation, useRejectOrderMutation, useDeleteOrderMutation } from "@/redux/api/orderApi";
-import { FaArrowLeft, FaEye, FaShoppingCart, FaClock, FaCheckCircle, FaTimesCircle, FaSearch, FaSync, FaTrash } from "react-icons/fa";
+import {
+  useGetAllOrdersQuery,
+  useApproveOrderMutation,
+  useRejectOrderMutation,
+  useDeleteOrderMutation,
+  useGetAbandonedCheckoutsQuery,
+  useUpdateAbandonedCheckoutMutation,
+} from "@/redux/api/orderApi";
+import { FaArrowLeft, FaEye, FaShoppingCart, FaClock, FaCheckCircle, FaTimesCircle, FaSearch, FaSync, FaTrash, FaWhatsapp, FaDownload } from "react-icons/fa";
+import { generateOrderReceiptPdf } from "@/utils/receiptPdf";
 
 interface DeliveryAddress {
   name: string;
@@ -84,6 +92,12 @@ interface Order {
   paymentScreenshot?: string;
   paymentStatus: "pending" | "approved" | "rejected";
   deliveryAddress?: DeliveryAddress;
+  studentDetails?: {
+    studentName?: string;
+    studentAgeOrClass?: string;
+    parentPhone?: string;
+    parentEmail?: string;
+  };
   startDate?: string;
   endDate?: string;
   isActive: boolean;
@@ -147,6 +161,10 @@ export default function OrdersAdminPage() {
   const [approveOrderMutation, { isLoading: approving }] = useApproveOrderMutation();
   const [rejectOrderMutation, { isLoading: rejecting }] = useRejectOrderMutation();
   const [deleteOrderMutation, { isLoading: deleting }] = useDeleteOrderMutation();
+  const [activeView, setActiveView] = useState<"orders" | "abandoned">("orders");
+  const { data: abandonedData, refetch: refetchAbandoned } = useGetAbandonedCheckoutsQuery({ status: "all", page: 1, limit: 50 });
+  const [updateAbandonedMutation] = useUpdateAbandonedCheckoutMutation();
+  const abandonedLeads = abandonedData?.data || [];
 
   React.useEffect(() => {
     if (autoRefreshInterval <= 0) return;
@@ -338,6 +356,115 @@ export default function OrdersAdminPage() {
           </CardBody>
         </Card>
       </div>
+
+      {/* View Switcher: Paid Orders vs Abandoned Rescue Leads */}
+      <div className="mb-5 flex flex-wrap gap-2">
+        <Button
+          color={activeView === "orders" ? "primary" : "default"}
+          variant={activeView === "orders" ? "solid" : "flat"}
+          onPress={() => setActiveView("orders")}
+          className="font-bold rounded-xl"
+        >
+          Orders ({pagination?.total || orders.length})
+        </Button>
+        <Button
+          color={activeView === "abandoned" ? "warning" : "default"}
+          variant={activeView === "abandoned" ? "solid" : "flat"}
+          onPress={() => {
+            setActiveView("abandoned");
+            refetchAbandoned();
+          }}
+          className="font-bold rounded-xl"
+        >
+          Abandoned Checkouts ({abandonedLeads.filter((l) => l.status === "abandoned").length} Pending Rescue)
+        </Button>
+      </div>
+
+      {activeView === "abandoned" && (
+        <Card className="mb-8 shadow-xl border border-amber-200">
+          <CardBody className="p-4 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+              <div>
+                <h2 className="text-lg font-black text-slate-900">Abandoned Checkout Rescue Queue</h2>
+                <p className="text-xs text-slate-500">
+                  Parents who entered their phone number at checkout but did not finish payment. Contact within 2 hours.
+                </p>
+              </div>
+              <Button size="sm" variant="flat" onPress={() => refetchAbandoned()} startContent={<FaSync />}>
+                Refresh Leads
+              </Button>
+            </div>
+
+            {abandonedLeads.length === 0 ? (
+              <p className="text-sm text-slate-500 py-8 text-center">No abandoned checkouts recorded yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {abandonedLeads.map((lead) => {
+                  const waDigits = (lead.phone || "").replace(/^\+/, "").replace(/\D/g, "");
+                  const waPhone = waDigits.startsWith("0") ? `88${waDigits}` : waDigits;
+                  const waHref = `https://wa.me/${waPhone}?text=${encodeURIComponent(
+                    `আসসালামু আলাইকুম${lead.studentName ? ` ${lead.studentName}-এর অভিভাবক` : ""}, আপনি Learn & Grow-এর "${lead.courseTitle || lead.comboName || lead.planType}" (৳${(lead.amount || 0).toLocaleString()}) চেকআউটে ছিলেন। ভর্তি বা পেমেন্টে কোনো সাহায্য লাগবে কি?`
+                  )}`;
+                  return (
+                    <div key={lead._id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1 text-sm">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-black text-slate-900">{lead.studentName || lead.name || "Parent Lead"}</span>
+                          {lead.studentAgeOrClass && <Chip size="sm" variant="flat">{lead.studentAgeOrClass}</Chip>}
+                          <Chip
+                            size="sm"
+                            color={lead.status === "converted" ? "success" : lead.status === "contacted" ? "primary" : lead.status === "dismissed" ? "default" : "warning"}
+                            variant="flat"
+                          >
+                            {lead.status}
+                          </Chip>
+                        </div>
+                        <p className="text-xs text-slate-600">
+                          <strong>Phone:</strong> {lead.phone} {lead.email ? `• ${lead.email}` : ""} • <strong>Item:</strong> {lead.courseTitle || lead.comboName || lead.planType} (৳{(lead.amount || 0).toLocaleString()})
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Captured: {new Date(lead.updatedAt || lead.createdAt).toLocaleString()}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+                        >
+                          <FaWhatsapp />
+                          <span>WhatsApp Rescue</span>
+                        </a>
+                        {lead.status !== "contacted" && (
+                          <Button
+                            size="sm"
+                            color="primary"
+                            variant="flat"
+                            onPress={() => updateAbandonedMutation({ id: lead._id, status: "contacted" })}
+                          >
+                            Mark Contacted
+                          </Button>
+                        )}
+                        {lead.status !== "dismissed" && (
+                          <Button
+                            size="sm"
+                            variant="light"
+                            onPress={() => updateAbandonedMutation({ id: lead._id, status: "dismissed" })}
+                          >
+                            Dismiss
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
 
       {/* Filters - Modern Design */}
       <div className="mb-5 sm:mb-6 bg-gradient-to-br from-white to-gray-50 rounded-2xl shadow-xl border-2 border-gray-100 p-4 sm:p-6 backdrop-blur-sm">
@@ -751,14 +878,18 @@ export default function OrdersAdminPage() {
               <ModalBody className="p-6 space-y-4">
                 {selectedOrder && (
                   <div className="space-y-4">
-                    {/* User Info */}
+                    {/* User & Student Info */}
                     <div className="bg-gray-50 p-4 rounded-lg">
                       <h3 className="font-semibold mb-3 text-sm flex items-center gap-2">
-                        User Information
+                        Student & Parent Information
                       </h3>
                       <div className="space-y-2 text-sm">
-                        <p><span className="text-gray-600">Name:</span> <span className="font-medium">{selectedOrder.userId?.name || "Unknown User"}</span></p>
-                        <p><span className="text-gray-600">Email:</span> <span className="font-medium">{selectedOrder.userId?.email || "N/A"}</span></p>
+                        <p><span className="text-gray-600">Account / Name:</span> <span className="font-medium">{selectedOrder.studentDetails?.studentName || selectedOrder.userId?.name || "Unknown User"}</span></p>
+                        {selectedOrder.studentDetails?.studentAgeOrClass && (
+                          <p><span className="text-gray-600">Age / Class:</span> <span className="font-medium">{selectedOrder.studentDetails.studentAgeOrClass}</span></p>
+                        )}
+                        <p><span className="text-gray-600">Parent Mobile:</span> <span className="font-medium">{selectedOrder.studentDetails?.parentPhone || selectedOrder.deliveryAddress?.phone || selectedOrder.senderNumber || "N/A"}</span></p>
+                        <p><span className="text-gray-600">Email:</span> <span className="font-medium">{selectedOrder.studentDetails?.parentEmail || selectedOrder.userId?.email || "N/A"}</span></p>
                       </div>
                     </div>
 
@@ -980,6 +1111,32 @@ export default function OrdersAdminPage() {
                     Delete Order
                   </Button>
                 )}
+                <Button
+                  color="primary"
+                  variant="flat"
+                  onPress={() => {
+                    if (!selectedOrder) return;
+                    generateOrderReceiptPdf({
+                      orderId: selectedOrder._id,
+                      studentName: selectedOrder.studentDetails?.studentName || selectedOrder.userId?.name || "Student",
+                      studentAgeOrClass: selectedOrder.studentDetails?.studentAgeOrClass,
+                      parentPhone: selectedOrder.studentDetails?.parentPhone || selectedOrder.deliveryAddress?.phone || selectedOrder.senderNumber,
+                      itemTitle: selectedOrder.courseId?.title || selectedOrder.comboId?.name || PLAN_LABELS[selectedOrder.planType],
+                      amount: selectedOrder.price || 0,
+                      date: new Date(selectedOrder.createdAt).toLocaleDateString("en-GB"),
+                      seatNumber: selectedOrder.paymentStatus === "approved" ? "Confirmed Seat (10 Jan 2027 Cohort)" : "Pending Verification",
+                      transactionId: selectedOrder.transactionId,
+                      paymentMethod: selectedOrder.paymentMethodId?.name,
+                      paymentStatus: selectedOrder.paymentStatus,
+                      includeKit: Boolean(selectedOrder.includeKit || selectedOrder.planType === "kit" || selectedOrder.planType === "combo"),
+                    });
+                  }}
+                  startContent={<FaDownload />}
+                  size="lg"
+                  className="min-h-[44px] font-semibold"
+                >
+                  Receipt PDF
+                </Button>
                 <Button
                   variant="light"
                   onPress={onClose}

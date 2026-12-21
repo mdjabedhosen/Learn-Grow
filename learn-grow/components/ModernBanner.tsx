@@ -42,7 +42,7 @@ const ModernBanner = () => {
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-blue-50 border border-blue-200/80 rounded-full mb-3.5">
               <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" />
               <span className={`text-xs font-bold text-blue-800 tracking-wide ${isBn ? "font-siliguri" : ""}`}>
-                {isBn ? "৭–১৬ বছর বয়সীদের জন্য • লাইভ স্টেম শিক্ষা" : "Ages 7–16 • Live Interactive STEM Learning"}
+                {isBn ? "১০–১৮ বছর বয়সীদের জন্য • লাইভ স্টেম শিক্ষা" : "Ages 10–18 • Live Interactive STEM Learning"}
               </span>
             </div>
 
@@ -135,7 +135,7 @@ const ModernBanner = () => {
                   </div>
                   <div className="text-left">
                     <p className={`text-xs font-black text-slate-900 ${isBn ? "font-siliguri" : ""}`}>
-                      {isBn ? "অভিভাবকদের আস্থায় সেরা" : "Trusted by 1,200+ Parents"}
+                      {isBn ? "অভিভাবকদের আস্থায় সেরা" : "4.9/5 Parent Rating"}
                     </p>
                     <div className="flex items-center gap-1 text-[11px] text-slate-500">
                       <div className="flex text-amber-400">

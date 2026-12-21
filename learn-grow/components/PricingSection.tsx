@@ -10,10 +10,7 @@ import { useGetCommissionQuery } from "@/redux/api/settingsApi";
 import { pricingPlans } from "@/lib/platformData";
 import { formatLocalizedNumber } from "@/utils/bengaliNumerals";
 import { getCoursePricing } from "@/utils/pricing";
-
-/** Advertised bundle pricing used before the live combo record has loaded. */
-const DEFAULT_COMBO_PRICE = 7498;
-const DEFAULT_COMBO_DISCOUNT_PRICE = 4999;
+import { PRICING_DEFAULTS, resolveBundlePricing } from "@/lib/roboticsKitData";
 
 const PricingSection: React.FC<{ headingLevel?: "h1" | "h2" }> = ({
   headingLevel = "h2",
@@ -80,10 +77,14 @@ const PricingSection: React.FC<{ headingLevel?: "h1" | "h2" }> = ({
     }
 
     return {
-      originalPrice: 2999,
-      discountPrice: 1799,
-      effectivePrice: 1799,
-      discountPercent: 40,
+      originalPrice: PRICING_DEFAULTS.SINGLE_PYTHON_REGULAR,
+      discountPrice: PRICING_DEFAULTS.SINGLE_PYTHON_OFFER,
+      effectivePrice: PRICING_DEFAULTS.SINGLE_PYTHON_OFFER,
+      discountPercent: Math.round(
+        ((PRICING_DEFAULTS.SINGLE_PYTHON_REGULAR - PRICING_DEFAULTS.SINGLE_PYTHON_OFFER) /
+          PRICING_DEFAULTS.SINGLE_PYTHON_REGULAR) *
+          100
+      ),
       hasDiscount: true,
     };
   })();
@@ -108,29 +109,7 @@ const PricingSection: React.FC<{ headingLevel?: "h1" | "h2" }> = ({
     }
   };
 
-  // Bundle pricing.
-  //
-  // The card shows the live combo record when the API has resolved and the
-  // advertised defaults otherwise. The savings badge is DERIVED from whichever
-  // pair of prices is actually on screen, so it can never contradict the prices
-  // printed next to it.
-  const comboPricing = (() => {
-    const live = getCoursePricing(firstCombo);
-    if (live.originalPrice > 0) {
-      return {
-        originalPrice: live.originalPrice,
-        effectivePrice: live.effectivePrice,
-        hasDiscount: live.hasDiscount,
-        savings: live.hasDiscount ? live.originalPrice - live.effectivePrice : 0,
-      };
-    }
-    return {
-      originalPrice: DEFAULT_COMBO_PRICE,
-      effectivePrice: DEFAULT_COMBO_DISCOUNT_PRICE,
-      hasDiscount: true,
-      savings: DEFAULT_COMBO_PRICE - DEFAULT_COMBO_DISCOUNT_PRICE,
-    };
-  })();
+  const comboPricing = resolveBundlePricing(firstCombo);
 
   // Structured professional card data
   const cards = [
@@ -192,11 +171,11 @@ const PricingSection: React.FC<{ headingLevel?: "h1" | "h2" }> = ({
       popular: true,
       comboId: firstCombo?._id,
       features: [
-        language === "en" ? "1 Full live Robotics or Coding course" : "১টি সম্পূর্ণ লাইভ রোবটিক্স/কোডিং কোর্স",
-        language === "en" ? "Genuine Arduino Starter Kit included" : "সম্পূর্ণ Arduino স্টার্টার কিট অন্তর্ভুক্ত",
-        language === "en" ? "25+ sensors, motors & controllers" : "২৫+ সেন্সর, মোটর ও কন্ট্রোলার হার্ডওয়্যার",
+        language === "en" ? "1 Full live Robotics Course (10 Jan 2027 batch)" : "১টি সম্পূর্ণ লাইভ রোবটিক্স কোর্স (১০ জানু ২০২৭ ব্যাচ)",
+        language === "en" ? "Official ROBOT BOX: Arduino Uno R3 + ESP32-C3 WiFi/IoT" : "অফিসিয়াল ROBOT BOX: Arduino Uno R3 + ESP32-C3 WiFi/IoT",
+        language === "en" ? '0.96" OLED, N20 metal gear motors, 5 sensors & chassis' : '০.৯৬" OLED ডিসপ্লে, N20 মেটাল মোটর, ৫ সেন্সর ও চ্যাসিস',
+        language === "en" ? "2x 18650 Li-ion rechargeable battery + USB charger + tools" : "২টি ১৮৬৫০ রিচার্জেবল ব্যাটারি, USB চার্জার ও স্ক্রুড্রাইভার",
         language === "en" ? "Free home delivery all across Bangladesh" : "সারাদেশে ফ্রি হোম ডেলিভারি সুবিধা",
-        language === "en" ? "Priority mentor support & official certificate" : "প্রাইওরিটি মেন্টর সাপোর্ট ও সার্টিফিকেট",
       ],
       ctaText: language === "en" ? "Get Bundle Access" : "বান্ডেলটি বুক করুন",
     },
@@ -220,11 +199,11 @@ const PricingSection: React.FC<{ headingLevel?: "h1" | "h2" }> = ({
       saveBadge: null,
       popular: false,
       features: [
-        language === "en" ? "Arduino UNO R3 micro-controller board" : "Arduino UNO R3 মাইক্রোকন্ট্রোলার বোর্ড",
-        language === "en" ? "Ultrasonic, IR, servo & sensor modules" : "আল্ট্রাসনিক, সার্ভো, IR ও সেন্সর মডিউল",
-        language === "en" ? "Breadboard, jumper wires & USB cable" : "ব্রেডবোর্ড, জাম্পার ওয়্যার ও কেবল",
-        language === "en" ? "Online illustrated setup & project guide" : "অনলাইন ইলাস্ট্রেটেড সেটআপ গাইড",
-        language === "en" ? "100% compatible with Learn & Grow labs" : "আমাদের সকল কোর্সের সাথে সামঞ্জস্যপূর্ণ",
+        language === "en" ? "Dual Brain: Arduino Uno R3 (SMD) + ESP32-C3 SuperMini" : "ডুয়াল ব্রেইন: Arduino Uno R3 (SMD) + ESP32-C3 SuperMini",
+        language === "en" ? '0.96" I2C OLED Display, LED & Buzzer pack' : '০.৯৬" I2C OLED ডিসপ্লে, LED ও বাজার প্যাক',
+        language === "en" ? "2x N20 Metal Gear motors, wheels, SG90 Servo & L298N" : "২টি N20 মেটাল গিয়ার মোটর, চাকা, SG90 সার্ভো ও L298N",
+        language === "en" ? "Ultrasonic, 2x IR, LDR Light & Sound sensors + chassis" : "আল্ট্রাসনিক, ২টি IR, LDR ও সাউন্ড সেন্সর + চ্যাসিস",
+        language === "en" ? "2x 18650 Li-ion cells, TP4056 USB charger & tools" : "২টি ১৮৬৫০ লি-আয়ন ব্যাটারি, USB চার্জার ও মিনি-স্ক্রুড্রাইভার",
       ],
       ctaText: language === "en" ? "Order Kit" : "কিট অর্ডার করুন",
     },

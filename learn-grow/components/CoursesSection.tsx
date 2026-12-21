@@ -14,7 +14,9 @@ import { useRouter } from "next/navigation";
 import { getCourseSlug } from "@/lib/coursesData";
 import { getCoursePricing } from "@/utils/pricing";
 import { formatLocalizedPrice } from "@/utils/bengaliNumerals";
-import { Clock, Users as UsersIcon, PhoneCall, BookOpen, ArrowRight, Check } from "lucide-react";
+import { resolveCourseBatchInfo } from "@/lib/roboticsKitData";
+import { saveCheckoutSelection } from "@/lib/checkoutPersistence";
+import { Clock, Users as UsersIcon, PhoneCall, BookOpen, ArrowRight, Check, Calendar } from "lucide-react";
 
 const CoursesSection = () => {
   const [language, setLanguage] = useState<"en" | "bn">("bn");
@@ -176,25 +178,26 @@ const CoursesSection = () => {
                       "No description available"}
                   </p>
 
-                  {/* Duration & Age Range */}
-                  <div className="flex gap-4 mb-4 border-t border-black/5 pt-4">
-                    {course.duration && (
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-gray-700">
-                        <Clock className="w-3.5 h-3.5 text-blue-500" />
-                        <span className={language === "bn" ? "font-siliguri" : ""}>
-                          {course.duration}
-                        </span>
+                  {/* Duration, Batch Date & Age Range */}
+                  {(() => {
+                    const batch = resolveCourseBatchInfo(course);
+                    return (
+                      <div className="flex flex-wrap gap-3 mb-4 border-t border-black/5 pt-4 text-xs font-bold text-gray-700">
+                        <div className="flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-blue-500" />
+                          <span>{language === "bn" ? batch.durationBn : batch.durationEn}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <UsersIcon className="w-3.5 h-3.5 text-purple-500" />
+                          <span>{language === "bn" ? batch.ageRangeBn : batch.ageRangeEn}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-emerald-700">
+                          <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>{language === "bn" ? `শুরু: ${batch.startDateBn}` : `Starts ${batch.startDateEn}`}</span>
+                        </div>
                       </div>
-                    )}
-                    {course.ageRange && (
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-gray-700">
-                        <UsersIcon className="w-3.5 h-3.5 text-purple-500" />
-                        <span className={language === "bn" ? "font-siliguri" : ""}>
-                          {course.ageRange}
-                        </span>
-                      </div>
-                    )}
-                  </div>
+                    );
+                  })()}
 
                   {/* Features List */}
                   {course.features && course.features.length > 0 && (
@@ -247,17 +250,38 @@ const CoursesSection = () => {
                     })()}
                   </div>
 
-                  {/* Enroll Button */}
-                  <Button
-                    className="bg-[#2C2C2C] text-white font-black rounded-xl px-5 py-5 hover:bg-black transition-colors text-sm"
-                    onPress={() => {
-                      router.push(`/courses/${getCourseSlug(course)}`);
-                    }}
-                  >
-                    <span className={language === "bn" ? "font-siliguri" : ""}>
-                      {language === "en" ? "Details →" : "বিস্তারিত →"}
-                    </span>
-                  </Button>
+                  {/* Direct Buy + Details Buttons */}
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="bordered"
+                      className="border-gray-300 text-gray-800 font-bold rounded-xl px-3 py-4 hover:bg-white/80 text-xs"
+                      onPress={() => {
+                        router.push(`/courses/${getCourseSlug(course)}`);
+                      }}
+                    >
+                      <span className={language === "bn" ? "font-siliguri" : ""}>
+                        {language === "en" ? "Details" : "বিস্তারিত"}
+                      </span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="bg-[#2C2C2C] text-white font-black rounded-xl px-4 py-4 hover:bg-black transition-colors text-xs"
+                      onPress={() => {
+                        const checkoutUrl = `/checkout?plan=single&courseId=${course._id}`;
+                        saveCheckoutSelection({
+                          plan: "single",
+                          courseId: course._id,
+                          url: checkoutUrl,
+                        });
+                        router.push(checkoutUrl);
+                      }}
+                    >
+                      <span className={language === "bn" ? "font-siliguri" : ""}>
+                        {language === "en" ? "Enrol Now →" : "ভর্তি হোন →"}
+                      </span>
+                    </Button>
+                  </div>
                 </CardFooter>
               </Card>
             ))

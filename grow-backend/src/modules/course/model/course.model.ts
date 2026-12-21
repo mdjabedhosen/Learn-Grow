@@ -18,6 +18,9 @@ export interface ICourse {
   instructorId: Types.ObjectId;
   instructorIds?: Types.ObjectId[];
   maxBatchSize?: number;
+  nextBatchStartDate?: string;
+  batchSchedule?: string;
+  seatsLeft?: number;
   isPublished: boolean;
   isFeatured?: boolean;
   isAdminApproved?: boolean; // For admin approval of published courses
@@ -117,6 +120,20 @@ const courseSchema = new Schema<ICourse>(
       type: Number,
       default: 15,
       min: 1,
+    },
+    nextBatchStartDate: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    batchSchedule: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    seatsLeft: {
+      type: Number,
+      min: 0,
     },
     isPublished: {
       type: Boolean,

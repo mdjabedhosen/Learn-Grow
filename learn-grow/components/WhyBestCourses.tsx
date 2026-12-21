@@ -40,8 +40,8 @@ const faqData = {
         a: "হ্যাঁ! আমাদের সকল ক্লাস লাইভ এবং ইন্টারঅ্যাক্টিভ। শিক্ষার্থীরা সরাসরি প্রশ্ন করতে পারবে এবং ইন্সট্রাক্টরের সাথে প্রজেক্ট তৈরি করতে পারবে।",
       },
       {
-        q: "বাচ্চারা কি সহজেই শিখতে পারবে?",
-        a: "অবশ্যই! আমাদের কোর্স মডিউল বয়স অনুযায়ী তৈরি করা। ৬ বছরের বাচ্চা থেকে শুরু করে ১৮+ যে কেউ আমাদের কোর্স করতে পারবে। আমরা খেলার মাধ্যমে শেখানোর পদ্ধতি ব্যবহার করি।",
+        q: "কোন বয়সীরা এই কোর্সগুলোতে ভর্তি হতে পারবে?",
+        a: "আমাদের ২টি লাইভ স্টেম কোর্স ১০–১৮ বছর বয়সীদের উপযোগী করে তৈরি: জুনিয়র রোবটিক্স (বয়স ১০–১৬ বছর, ৮ সপ্তাহ) এবং পাইথন প্রোগ্রামিং ও এআই (বয়স ১২–১৮ বছর, ১০ সপ্তাহ)।",
       },
     ],
   },
@@ -80,8 +80,8 @@ const faqData = {
         a: "Yes! All sessions are 100% live and interactive. Students can ask questions in real-time, get instant debugging help, and build projects alongside their instructor.",
       },
       {
-        q: "Can young children learn easily?",
-        a: "Absolutely! Our curriculum is age-appropriate from ages 6 to 18+. We use game-based, visual, and experiential teaching methods that make learning engaging, intuitive, and fun.",
+        q: "Which age groups are these courses designed for?",
+        a: "Our 2 live cohorts are tailored for ages 10–18: Junior Robotics with Arduino (ages 10–16, 8 weeks, ৳2,099) and Python & AI for Teens (ages 12–18, 10 weeks, ৳1,799).",
       },
     ],
   },
@@ -89,16 +89,16 @@ const faqData = {
 
 const statsData = {
   bn: [
-    { num: "৫০০+", label: "সফল শিক্ষার্থী" },
-    { num: "২০+", label: "হ্যান্ডস-অন কোর্স" },
+    { num: "২টি", label: "লাইভ স্টেম কোর্স" },
+    { num: "২৪০+", label: "ফ্রি ট্রায়াল নিবন্ধন" },
     { num: "১০+", label: "বিশেষজ্ঞ শিক্ষক" },
-    { num: "৯৮%", label: "অভিভাবক সন্তুষ্টি" },
+    { num: "১০–১৫ জন", label: "ছোট লাইভ ব্যাচ" },
   ],
   en: [
-    { num: "500+", label: "Enrolled Students" },
-    { num: "20+", label: "Hands-on Courses" },
+    { num: "2", label: "Live STEM Courses" },
+    { num: "240+", label: "Free Trial Signups" },
     { num: "10+", label: "Expert Mentors" },
-    { num: "98%", label: "Parent Satisfaction" },
+    { num: "10–15", label: "Small Live Batch" },
   ],
 };
 

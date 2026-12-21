@@ -579,7 +579,17 @@ export const Navbar = () => {
         </NavbarItem>
       </NavbarContent>
 
-      <NavbarContent className="sm:hidden basis-1/5 items-center gap-2" justify="end">
+      <NavbarContent className="sm:hidden basis-auto items-center gap-2" justify="end">
+        {/* Visible Mobile Login / Account Entry */}
+        <NextLink
+          href={mobileAuth.authed ? getDashboardUrl(mobileAuth.user?.role) : "/login"}
+          className="px-2.5 py-1.5 rounded-xl bg-blue-600 text-white text-[11px] font-bold shadow-xs hover:bg-blue-700 transition whitespace-nowrap"
+        >
+          {mobileAuth.authed
+            ? (language === "en" ? "Account" : "ড্যাশবোর্ড")
+            : (language === "en" ? "Login" : "লগইন")}
+        </NextLink>
+
         {/* Mobile Language Switcher */}
         <div className="flex items-center gap-0.5 bg-gray-500/10 backdrop-blur-md border border-gray-500/20 p-0.5 rounded-lg">
           <button

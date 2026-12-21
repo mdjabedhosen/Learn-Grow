@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Cookies from "js-cookie";
+import { resolvePostAuthRedirect } from "@/lib/checkoutPersistence";
 
 interface AuthGuardProps {
   children: ReactNode;
@@ -50,9 +51,15 @@ export function AuthGuard({
         admin: "/admin",
       };
 
-      const target = (redirectTo === "/student" || redirectTo === "/")
+      const explicitRedirect = typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("redirect")
+        : null;
+      const defaultByRole = (redirectTo === "/student" || redirectTo === "/")
         ? (roleRedirects[role || "student"] || "/admin")
         : redirectTo;
+      const target = explicitRedirect
+        ? resolvePostAuthRedirect(explicitRedirect, defaultByRole)
+        : defaultByRole;
 
       hasRedirected.current = true; // Mark as redirected
       router.replace(target);

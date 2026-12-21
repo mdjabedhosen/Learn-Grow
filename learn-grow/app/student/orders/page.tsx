@@ -21,8 +21,10 @@ import {
   MessageCircle,
   HelpCircle,
   Users,
-  Gift
+  Gift,
+  Download
 } from "lucide-react";
+import { generateOrderReceiptPdf } from "@/utils/receiptPdf";
 
 export default function StudentOrdersPage() {
   const router = useRouter();
@@ -282,8 +284,32 @@ export default function StudentOrdersPage() {
                     </div>
                   )}
 
-                  {/* Action Button */}
-                  <div className="pt-2 flex items-center justify-end gap-3">
+                  {/* Action Button & Receipt PDF */}
+                  <div className="pt-2 flex flex-wrap items-center justify-end gap-3">
+                    <Button
+                      size="sm"
+                      variant="bordered"
+                      className="font-bold text-xs rounded-xl border-slate-300 text-slate-700 hover:bg-slate-50 px-4"
+                      onPress={() =>
+                        generateOrderReceiptPdf({
+                          orderId: order._id,
+                          studentName: order.studentDetails?.studentName || "Student",
+                          studentAgeOrClass: order.studentDetails?.studentAgeOrClass,
+                          parentPhone: order.studentDetails?.parentPhone || order.senderNumber,
+                          itemTitle: order.courseId?.title || order.comboId?.name || getPlanName(order.planType),
+                          amount: order.price || 0,
+                          date: new Date(order.createdAt).toLocaleDateString("en-GB"),
+                          seatNumber: order.paymentStatus === "approved" ? "Confirmed (10 Jan 2027 Cohort)" : "Reserved (Pending Verification)",
+                          transactionId: order.transactionId,
+                          paymentMethod: order.paymentMethodId?.name,
+                          paymentStatus: order.paymentStatus,
+                          includeKit: Boolean(order.includeKit || order.planType === "kit" || order.planType === "combo"),
+                        })
+                      }
+                      startContent={<Download className="w-3.5 h-3.5" />}
+                    >
+                      {isBn ? "রসিদ PDF" : "Receipt PDF"}
+                    </Button>
                     {order.paymentStatus === "approved" && (
                       <Button
                         size="sm"

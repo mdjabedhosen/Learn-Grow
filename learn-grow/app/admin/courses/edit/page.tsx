@@ -153,6 +153,9 @@ function EditCourseContent() {
     instructorId: "",
     instructorIds: [] as string[],
     maxBatchSize: 15,
+    nextBatchStartDate: "",
+    batchSchedule: "",
+    seatsLeft: "",
   });
 
   // Live preview of the discount the admin is about to save.
@@ -214,6 +217,12 @@ function EditCourseContent() {
       instructorId: primaryInstId,
       instructorIds: extraInstIds,
       maxBatchSize: course.maxBatchSize || 15,
+      nextBatchStartDate: course.nextBatchStartDate || "",
+      batchSchedule: course.batchSchedule || "",
+      seatsLeft:
+        course.seatsLeft !== undefined && course.seatsLeft !== null
+          ? String(course.seatsLeft)
+          : "",
     });
     setThumbnailPreview(fallbackThumbnail);
     setThumbnailFile(null);
@@ -376,6 +385,9 @@ function EditCourseContent() {
         discountPrice:
           discountValue !== null && discountValue > 0 ? discountValue : undefined,
         registrationDeadline: formData.registrationDeadline || undefined,
+        nextBatchStartDate: formData.nextBatchStartDate.trim() || null,
+        batchSchedule: formData.batchSchedule.trim() || null,
+        seatsLeft: formData.seatsLeft.trim() ? Number(formData.seatsLeft) : null,
       };
 
       await updateCourse(payload).unwrap();
@@ -857,6 +869,40 @@ function EditCourseContent() {
                     </Button>
                   )}
                 </div>
+              </div>
+
+              {/* Manual Batch Schedule & Seats Left Override */}
+              <div className="grid grid-cols-1 gap-3 pt-3 border-t">
+                <Input
+                  label="Next Batch Start Date"
+                  name="nextBatchStartDate"
+                  placeholder="e.g., 10 Jan 2027"
+                  value={formData.nextBatchStartDate}
+                  onChange={handleChange}
+                  size="sm"
+                  variant="bordered"
+                  description="Shown on course page & checkout"
+                />
+                <Input
+                  label="Class Days & Time"
+                  name="batchSchedule"
+                  placeholder="e.g., Fri & Sat • 8:00 PM – 9:00 PM"
+                  value={formData.batchSchedule}
+                  onChange={handleChange}
+                  size="sm"
+                  variant="bordered"
+                />
+                <Input
+                  label="Seats Left (Manual Override)"
+                  name="seatsLeft"
+                  type="number"
+                  placeholder="e.g., 8"
+                  value={formData.seatsLeft}
+                  onChange={handleChange}
+                  size="sm"
+                  variant="bordered"
+                  description="Leave blank to compute automatically from maxBatchSize - enrolled"
+                />
               </div>
             </CardBody>
           </Card>
