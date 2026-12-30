@@ -428,6 +428,7 @@ export const login = async (input: LoginInput): Promise<AuthResponse> => {
           role: user.role,
           isVerified: user.isVerified,
           isApproved: user.isApproved,
+          mustChangePassword: Boolean(user.mustChangePassword),
         },
         accessToken,
         refreshToken,
@@ -589,6 +590,7 @@ export const changePassword = async (
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     user.password = hashedPassword;
+    user.mustChangePassword = false;
     await user.save();
 
     return { success: true, message: "Password changed successfully" };
@@ -692,6 +694,7 @@ export const verifyPasswordChangeOtp = async (
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
     user.password = hashedPassword;
+    user.mustChangePassword = false;
     user.passwordChangeOtp = undefined;
     user.passwordChangeOtpExpiresAt = undefined;
     await user.save();
@@ -1894,6 +1897,7 @@ export const resetPassword = async (
 
     // Update password and clear the OTP (and the grant, so it is single use)
     user.password = hashedPassword;
+    user.mustChangePassword = false;
     user.resetOtp = undefined;
     user.resetOtpExpiresAt = undefined;
     user.resetToken = undefined;

@@ -62,6 +62,7 @@ export interface IUser {
   googleId?: string;
   isNewGoogleUser?: boolean;
   isVerified?: boolean;
+  mustChangePassword?: boolean;
   verificationToken?: string;
   isApproved?: boolean; // For instructor approval by super admin
   bio?: string;
@@ -100,6 +101,7 @@ const userSchema = new Schema<IUser>(
     googleId: { type: String, sparse: true, index: true }, // Index but NOT unique
     isNewGoogleUser: { type: Boolean, default: false },
     isVerified: { type: Boolean, default: false },
+    mustChangePassword: { type: Boolean, default: false },
     verificationToken: String,
     isApproved: {
       type: Boolean,

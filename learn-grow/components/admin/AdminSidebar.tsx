@@ -29,7 +29,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Newspaper,
-  Tag
+  Tag,
+  Bot
 } from "lucide-react";
 
 interface NavItem {
@@ -93,6 +94,7 @@ export default function AdminSidebar() {
     { labelEn: "Blog Articles", labelBn: "ব্লগ পোস্ট", icon: FileText, href: "/admin/blog" },
     { labelEn: "Press & Media", labelBn: "প্রেস ও মিডিয়া", icon: Newspaper, href: "/admin/press" },
     { labelEn: "Team & Roles", labelBn: "টিম ও রোলস", icon: ShieldCheck, href: "/admin/team-management" },
+    { labelEn: "Agent API & Webhooks", labelBn: "এজেন্ট API ও ওয়েবহুক", icon: Bot, href: "/admin/agent-api" },
     { labelEn: "Analytics", labelBn: "অ্যানালিটিক্স", icon: TrendingUp, href: "/admin/analytics" },
     { labelEn: "Settings", labelBn: "সিস্টেম সেটিংস", icon: Settings, href: "/admin/settings" },
   ];

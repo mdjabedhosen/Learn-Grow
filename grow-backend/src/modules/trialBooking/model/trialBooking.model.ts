@@ -3,7 +3,7 @@ import { Schema, model } from "mongoose";
 export interface ITrialBooking {
   parentName: string;
   parentPhone: string;
-  parentEmail: string;
+  parentEmail?: string;
   studentAge: string;
   trackInterest: string;
   status: "pending" | "contacted" | "scheduled" | "completed" | "cancelled";
@@ -24,7 +24,7 @@ const trialBookingSchema = new Schema<ITrialBooking>(
   {
     parentName: { type: String, required: true, trim: true },
     parentPhone: { type: String, required: true, trim: true },
-    parentEmail: { type: String, required: true, trim: true, lowercase: true },
+    parentEmail: { type: String, required: false, default: "", trim: true, lowercase: true },
     studentAge: { type: String, required: true, trim: true },
     trackInterest: { type: String, required: true, trim: true },
     status: {

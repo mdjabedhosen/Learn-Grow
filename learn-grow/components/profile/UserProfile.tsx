@@ -585,6 +585,16 @@ export default function UserProfile() {
                             <Lock className="w-4 h-4 text-amber-600" />
                             <span>Security Settings</span>
                         </h2>
+                        {user?.mustChangePassword && (
+                            <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs sm:text-sm text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                <span>
+                                    You signed in with a temporary password. Please update your password now.
+                                </span>
+                                <Button size="sm" color="warning" onPress={onPasswordModalOpen} className="font-bold">
+                                    Update Password
+                                </Button>
+                            </div>
+                        )}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <Button
                                 color="warning"
@@ -766,6 +776,17 @@ export default function UserProfile() {
 
                                                 const result = await verifyPasswordOtp(data).unwrap();
                                                 toast.success(result.message || "Password changed successfully");
+                                                setUser((prev: any) => prev ? { ...prev, mustChangePassword: false } : prev);
+                                                if (typeof window !== "undefined") {
+                                                    try {
+                                                        const raw = localStorage.getItem("user");
+                                                        if (raw) {
+                                                            const parsed = JSON.parse(raw);
+                                                            parsed.mustChangePassword = false;
+                                                            localStorage.setItem("user", JSON.stringify(parsed));
+                                                        }
+                                                    } catch {}
+                                                }
                                                 onClose();
                                                 setPasswordOtpSent(false);
                                                 setPasswordOtp("");

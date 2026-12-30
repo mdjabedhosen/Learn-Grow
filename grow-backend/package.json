@@ -5,7 +5,7 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "test": "node --import tsx --test src/utils/__tests__/pricing.test.ts src/utils/__tests__/safeFetch.test.ts src/modules/user/service/__tests__/adminUserUpdate.test.ts src/modules/quiz/service/__tests__/sanitizeQuiz.test.ts src/middleware/__tests__/validate.test.ts src/config/__tests__/env.security.test.ts",
+    "test": "node --import tsx --test src/utils/__tests__/pricing.test.ts src/utils/__tests__/safeFetch.test.ts src/modules/user/service/__tests__/adminUserUpdate.test.ts src/modules/quiz/service/__tests__/sanitizeQuiz.test.ts src/middleware/__tests__/validate.test.ts src/config/__tests__/env.security.test.ts src/modules/agent/__tests__/agent.test.ts",
     "build": "tsc && tsc-alias",
     "start": "node dist/server.js",
     "db:drop-phone-index": "tsx src/scripts/dropPhoneIndex.ts",

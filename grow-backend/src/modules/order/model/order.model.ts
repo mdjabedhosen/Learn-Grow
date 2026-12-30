@@ -47,6 +47,16 @@ export interface IOrder extends Document {
   originalPrice?: number;
   discountAmount?: number;
   couponCode?: string;
+  isTest?: boolean;
+  agentSource?: string;
+  agentKeyId?: mongoose.Types.ObjectId;
+  channelCustomerId?: string;
+  idempotencyKey?: string;
+  consent?: {
+    method?: string;
+    acceptedAt?: Date;
+    termsAccepted?: boolean;
+  };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -182,6 +192,31 @@ const orderSchema = new Schema<IOrder>(
       type: String,
       trim: true,
       uppercase: true,
+    },
+    isTest: {
+      type: Boolean,
+      default: false,
+    },
+    agentSource: {
+      type: String,
+      trim: true,
+    },
+    agentKeyId: {
+      type: Schema.Types.ObjectId,
+      ref: "AgentApiKey",
+    },
+    channelCustomerId: {
+      type: String,
+      trim: true,
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+    },
+    consent: {
+      method: { type: String, trim: true },
+      acceptedAt: { type: Date },
+      termsAccepted: { type: Boolean, default: false },
     },
   },
   {

@@ -58,7 +58,7 @@ const getKitPrice = async () => {
 const formatPrice = (amount: number) =>
   `৳${Number(amount || 0).toLocaleString("en-US")}`;
 
-const sendOrderEmail = async (order: any) => {
+export const sendOrderEmail = async (order: any) => {
   try {
     const transporter = await getSMTPTransporter();
     const smtpConfig = await SMTPConfig.findOne({ isActive: true }).select("fromEmail fromName").lean();
@@ -797,6 +797,15 @@ export const approveOrderService = async (orderId: string) => {
       }
     }
 
+    try {
+      const { deliverAgentWebhooksForOrder } = await import(
+        "../../agent/service/agentWebhook.service.js"
+      );
+      void deliverAgentWebhooksForOrder(orderId, "order.verified");
+    } catch {
+      // Non-critical webhook dispatch
+    }
+
     return {
       success: true,
       message: "Order approved successfully",
@@ -838,6 +847,15 @@ export const rejectOrderService = async (orderId: string) => {
 
     if (!order) {
       return { success: false, message: "Order not found" };
+    }
+
+    try {
+      const { deliverAgentWebhooksForOrder } = await import(
+        "../../agent/service/agentWebhook.service.js"
+      );
+      void deliverAgentWebhooksForOrder(orderId, "order.rejected");
+    } catch {
+      // Non-critical webhook dispatch
     }
 
     return {

@@ -32,6 +32,7 @@ import trialBookingRoutes from "./modules/trialBooking/routes/trialBooking.route
 import batchRoutes from "./modules/batch/routes/batch.route.js";
 import trackingRoutes from "./modules/tracking/routes/tracking.route.js";
 import couponRoutes from "./modules/coupon/routes/coupon.route.js";
+import agentRoutes from "./modules/agent/routes/agent.routes.js";
 import { ENV } from "./config/env.js";
 import "./config/passport.js";
 // Security middleware imports
@@ -107,6 +108,8 @@ export const createApp = () => {
       "X-CSRF-Token",
       "X-Requested-With",
       "Accept",
+      "Idempotency-Key",
+      "X-Idempotency-Key",
     ],
     exposedHeaders: ["Content-Length", "X-JSON-Response-Length"],
     optionsSuccessStatus: 204,
@@ -228,6 +231,7 @@ export const createApp = () => {
   mountApiRoute("/tracking", trackingRoutes);
   mountApiRoute("/coupon", couponRoutes);
   mountApiRoute("/coupons", couponRoutes);
+  mountApiRoute("/agent", agentRoutes);
 
   // 404 handler - Ensure CORS headers on 404
   app.use((_req, res) => {

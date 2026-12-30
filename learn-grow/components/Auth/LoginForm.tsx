@@ -122,6 +122,16 @@ export default function LoginForm() {
 
         // Check if there is a specific redirect query parameter or persisted checkout selection
         const role = result.data?.user.role;
+        if ((result.data?.user as any)?.mustChangePassword) {
+          toast.info(
+            language === "bn"
+              ? "নিরাপত্তার জন্য দয়া করে আপনার টেম্পোরারি পাসওয়ার্ড পরিবর্তন করুন।"
+              : "Please change your temporary password for security."
+          );
+          router.push("/profile?changePassword=1");
+          return;
+        }
+
         const defaultByRole =
           role === "admin" ? "/admin" :
           role === "instructor" ? "/instructor" :
