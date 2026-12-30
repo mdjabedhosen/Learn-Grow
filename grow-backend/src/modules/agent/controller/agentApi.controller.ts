@@ -6,7 +6,9 @@ import { ENV } from "@/config/env";
 import { Course } from "@/modules/course/model/course.model";
 import { Combo } from "@/modules/course/model/combo.model";
 import { Batch } from "@/modules/batch/model/batch.model";
+import { Coupon } from "@/modules/coupon/model/coupon.model";
 import { Enrollment } from "@/modules/enrollment/model/enrollment.model";
+import { AbandonedCheckout } from "@/modules/order/model/abandonedCheckout.model";
 import { Order } from "@/modules/order/model/order.model";
 import { PaymentMethod } from "@/modules/payment/model/payment-method.model";
 import { TrialBooking } from "@/modules/trialBooking/model/trialBooking.model";
@@ -15,7 +17,9 @@ import { getCoursePricing } from "@/utils/pricing";
 import { sendOrderEmail } from "@/modules/order/service/order.service";
 import { autoAssignStudentToBatch } from "@/modules/batch/service/batch.service";
 import { AgentIdempotency } from "../model/agentIdempotency.model.js";
+import { AgentLead } from "../model/agentLead.model.js";
 import { TrialSlot } from "../model/trialSlot.model.js";
+import { VERIFIED_AGENT_FAQS } from "../service/agentFaq.data.js";
 import {
   hashIdempotencyKey,
   writeAgentAuditLog,
@@ -129,6 +133,12 @@ export const getAgentCourses = async (req: Request, res: Response) => {
         const activeBatch = batches.find(
           (b: any) => b.courseId?.toString() === c._id.toString()
         );
+        const now = new Date();
+        const upcomingBatch = batches.find(
+          (b: any) =>
+            b.courseId?.toString() === c._id.toString() &&
+            (b.status === "upcoming" || (b.startDate && new Date(b.startDate) >= now))
+        );
         const batchSeatsLeft = activeBatch
           ? Math.max(0, (activeBatch.maxStudents || 15) - (activeBatch.enrolledStudents?.length || 0))
           : null;
@@ -140,9 +150,20 @@ export const getAgentCourses = async (req: Request, res: Response) => {
         const rawSchedule = c.batchSchedule || activeBatch?.schedule || "";
         const confirmed = isConfirmedScheduleText(rawSchedule);
 
+        const durationHours = Number(c.duration) || (slug === "python" ? 48 : 64);
+        const classesPerWeek = 2;
+        const hoursPerClass = 2;
+        const durationWeeks = Math.max(1, Math.round(durationHours / (classesPerWeek * hoursPerClass)));
+
         const primaryTeacher = c.instructorId && typeof c.instructorId === "object"
           ? { id: c.instructorId._id?.toString(), name: c.instructorId.name }
           : null;
+
+        const batchStartDisplay =
+          (c.nextBatchStartDate && String(c.nextBatchStartDate).trim()) ||
+          (upcomingBatch?.startDate
+            ? new Date(upcomingBatch.startDate).toISOString().split("T")[0]
+            : "10 Jan 2027");
 
         return {
           id: c._id.toString(),
@@ -161,14 +182,15 @@ export const getAgentCourses = async (req: Request, res: Response) => {
             validUntil: couponEval.validUntil,
             reason: couponEval.reason || null,
           },
-          duration: `${c.duration} Weeks`,
-          durationWeeks: c.duration,
+          duration: `${durationHours} Hours`,
+          durationHours,
+          classesPerWeek,
+          hoursPerClass,
+          durationWeeks,
+          weeklySchedule: "2 classes/week • 2 hrs/class",
           ageRange: resolveCourseAgeRange(c),
-          batchStart:
-            c.nextBatchStartDate ||
-            (activeBatch?.startDate
-              ? new Date(activeBatch.startDate).toISOString().split("T")[0]
-              : "10 Jan 2027"),
+          batchStart: batchStartDisplay,
+          batchStartIso: batchStartDisplay === "10 Jan 2027" ? "2027-01-10" : batchStartDisplay,
           classSchedule: {
             confirmed,
             text: confirmed ? rawSchedule.trim() : null,
@@ -260,19 +282,28 @@ export const getAgentBatches = async (req: Request, res: Response) => {
       : { status: { $in: ["upcoming", "ongoing"] } };
 
     const batches = await Batch.find(filter)
-      .populate("courseId", "title slug nextBatchStartDate batchSchedule seatsLeft")
+      .populate("courseId", "title slug duration nextBatchStartDate batchSchedule seatsLeft")
       .populate("instructorId", "name")
       .sort({ startDate: 1, batchNumber: 1 })
       .lean();
 
     const courseSlugFilter =
-      typeof req.query.courseSlug === "string" ? req.query.courseSlug.trim().toLowerCase() : "";
+      typeof (req.query.courseSlug || req.query.course_key || req.query.course) === "string"
+        ? String(req.query.courseSlug || req.query.course_key || req.query.course).trim().toLowerCase()
+        : "";
+    const courseIdFilter =
+      typeof (req.query.course_id || req.query.courseId) === "string"
+        ? String(req.query.course_id || req.query.courseId).trim()
+        : "";
 
     const formatted = batches
       .map((b: any) => {
         const course = b.courseId && typeof b.courseId === "object" ? b.courseId : null;
         const courseKey = resolveCourseKey(course);
         const webSlug = resolveWebSlug(course);
+        if (courseIdFilter && course?._id?.toString() !== courseIdFilter) {
+          return null;
+        }
         if (courseSlugFilter && courseKey !== courseSlugFilter && webSlug !== courseSlugFilter) {
           return null;
         }
@@ -288,7 +319,10 @@ export const getAgentBatches = async (req: Request, res: Response) => {
           courseSlug: courseKey,
           status: b.status,
           startDate: b.startDate || null,
-          nextBatchStartDate: course?.nextBatchStartDate || null,
+          nextBatchStartDate: course?.nextBatchStartDate || "10 Jan 2027",
+          durationHours: course?.duration || null,
+          classesPerWeek: 2,
+          hoursPerClass: 2,
           endDate: b.endDate || null,
           scheduleConfirmed: isConfirmedScheduleText(scheduleText),
           schedule: isConfirmedScheduleText(scheduleText) ? scheduleText.trim() : null,
@@ -340,8 +374,21 @@ export const getAgentBatches = async (req: Request, res: Response) => {
 export const getAgentTrialSlots = async (req: Request, res: Response) => {
   const startedAt = Date.now();
   try {
-    const programFilter =
-      typeof req.query.program === "string" ? req.query.program.trim().toLowerCase() : "";
+    let programFilter =
+      typeof (req.query.program || req.query.course_key || req.query.courseSlug) === "string"
+        ? String(req.query.program || req.query.course_key || req.query.courseSlug).trim().toLowerCase()
+        : "";
+    const courseIdParam =
+      typeof (req.query.course_id || req.query.courseId) === "string"
+        ? String(req.query.course_id || req.query.courseId).trim()
+        : "";
+
+    if (!programFilter && courseIdParam && Types.ObjectId.isValid(courseIdParam)) {
+      const courseDoc = await Course.findById(courseIdParam).select("title slug").lean();
+      if (courseDoc) {
+        programFilter = resolveCourseKey(courseDoc);
+      }
+    }
 
     const query: any = {
       isActive: true,
@@ -1341,4 +1388,418 @@ export const createAgentEnrolment = async (req: Request, res: Response) => {
       message: err?.message || "Failed to create enrolment.",
     });
   }
+};
+
+// ---------------------------------------------------------------------------
+// 9. GET /api/agent/faqs
+// ---------------------------------------------------------------------------
+export const getAgentFaqs = async (req: Request, res: Response) => {
+  const startedAt = Date.now();
+  try {
+    const category = typeof req.query.category === "string" ? req.query.category.trim().toLowerCase() : "";
+    const q = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+
+    const faqs = VERIFIED_AGENT_FAQS.filter((item) => {
+      if (category && item.category !== category) return false;
+      if (q) {
+        const hay = `${item.questionEn} ${item.questionBn} ${item.answerEn} ${item.answerBn}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    await writeAgentAuditLog({
+      req,
+      action: "agent.faqs.list",
+      statusCode: 200,
+      durationMs: Date.now() - startedAt,
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: faqs.length,
+      faqs,
+      data: faqs,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: "faqs_fetch_failed",
+      message: err?.message || "Failed to fetch FAQs.",
+    });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// 10. GET /api/agent/coupons & POST /api/agent/coupons/validate
+// ---------------------------------------------------------------------------
+export const getAgentCoupons = async (req: Request, res: Response) => {
+  const startedAt = Date.now();
+  try {
+    const environment = req.agentKey?.environment || "live";
+    const now = new Date();
+    const coupons = await Coupon.find({ isActive: true }).sort({ createdAt: -1 }).lean();
+
+    const formatted = coupons.map((c: any) => {
+      const expiry = c.expiryDate ? new Date(c.expiryDate) : null;
+      const isExpired = Boolean(
+        expiry &&
+          new Date(
+            expiry.getHours() === 0 && expiry.getMinutes() === 0
+              ? expiry.getTime() + 24 * 60 * 60 * 1000 - 1
+              : expiry.getTime()
+          ) < now
+      );
+      return {
+        code: c.code,
+        description: c.description || "",
+        discountType: c.discountType,
+        discountValue: c.discountValue,
+        minOrderAmount: c.minOrderAmount || 0,
+        maxDiscountAmount: c.maxDiscountAmount || null,
+        maxUses: c.maxUses || null,
+        usedCount: c.usedCount || 0,
+        expiryDate: c.expiryDate || null,
+        isActive: Boolean(c.isActive) && !isExpired,
+        isExpired,
+      };
+    });
+
+    if (environment === "staging") {
+      formatted.push({
+        code: "AGENTTEST100",
+        description: "Staging sandbox test coupon (staging API keys only)",
+        discountType: "fixed",
+        discountValue: 100,
+        minOrderAmount: 0,
+        maxDiscountAmount: null,
+        maxUses: null,
+        usedCount: 0,
+        expiryDate: null,
+        isActive: true,
+        isExpired: false,
+      });
+    }
+
+    await writeAgentAuditLog({
+      req,
+      action: "agent.coupons.list",
+      statusCode: 200,
+      durationMs: Date.now() - startedAt,
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: formatted.length,
+      coupons: formatted,
+      data: formatted,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: "coupons_fetch_failed",
+      message: err?.message || "Failed to load coupons.",
+    });
+  }
+};
+
+export const validateAgentCouponEndpoint = async (req: Request, res: Response) => {
+  const startedAt = Date.now();
+  try {
+    const code = (
+      req.params.code ||
+      req.body?.code ||
+      req.body?.coupon_code ||
+      req.query.code ||
+      ""
+    )
+      .toString()
+      .trim()
+      .toUpperCase();
+    const courseKey = (
+      req.body?.course_key ||
+      req.body?.courseId ||
+      req.query.course_key ||
+      req.query.courseId ||
+      ""
+    )
+      .toString()
+      .trim();
+    const rawAmount = Number(req.body?.amount ?? req.query.amount ?? 0);
+
+    if (!code) {
+      return res.status(400).json({
+        success: false,
+        error: "coupon_code_required",
+        message: "Coupon code is required.",
+      });
+    }
+
+    let orderAmount = rawAmount;
+    let resolvedCourseId: string | undefined;
+    if (courseKey) {
+      const target = await resolveCourseOrBundleTarget(courseKey);
+      if (target) {
+        orderAmount = target.basePrice;
+        if (target.kind === "single") {
+          resolvedCourseId = target.course._id.toString();
+        }
+      }
+    }
+    if (!orderAmount || orderAmount <= 0) {
+      orderAmount = 1799;
+    }
+
+    const result = await evaluateAgentCoupon({
+      code,
+      orderAmount,
+      courseId: resolvedCourseId,
+      environment: req.agentKey?.environment || "live",
+    });
+
+    await writeAgentAuditLog({
+      req,
+      action: "agent.coupons.validate",
+      statusCode: result.isValid ? 200 : 400,
+      durationMs: Date.now() - startedAt,
+      metadata: { code, courseKey, isValid: result.isValid },
+    });
+
+    return res.status(result.isValid ? 200 : 400).json({
+      success: result.isValid,
+      ...result,
+      ...(result.isValid ? {} : { error: "invalid_coupon", message: result.reason || "Invalid coupon code" }),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: "coupon_validation_failed",
+      message: err?.message || "Failed to validate coupon.",
+    });
+  }
+};
+
+// ---------------------------------------------------------------------------
+// 11. GET /api/agent/leads & POST /api/agent/leads
+// ---------------------------------------------------------------------------
+export const getAgentLeads = async (req: Request, res: Response) => {
+  const startedAt = Date.now();
+  try {
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+    const phone = typeof req.query.phone === "string" ? req.query.phone.trim() : "";
+    const email = typeof req.query.email === "string" ? req.query.email.trim().toLowerCase() : "";
+
+    const leadFilter: any = {};
+    if (phone) leadFilter.parentPhone = { $regex: phone.replace(/\D/g, ""), $options: "i" };
+    if (email) leadFilter.email = email;
+
+    const [agentLeads, trialLeads, abandonedLeads] = await Promise.all([
+      AgentLead.find(leadFilter).sort({ createdAt: -1 }).limit(limit).lean(),
+      TrialBooking.find(
+        phone
+          ? { parentPhone: { $regex: phone.replace(/\D/g, ""), $options: "i" } }
+          : email
+            ? { parentEmail: email }
+            : {}
+      )
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .lean(),
+      AbandonedCheckout.find(phone ? { phone: { $regex: phone.replace(/\D/g, ""), $options: "i" } } : {})
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .lean(),
+    ]);
+
+    const combined = [
+      ...agentLeads.map((l: any) => ({
+        id: l._id.toString(),
+        type: "agent_lead",
+        source: l.source,
+        parentName: l.parentName || "",
+        phone: l.parentPhone,
+        email: l.email || "",
+        studentName: l.studentName || "",
+        studentAgeOrClass: l.studentAgeOrClass || "",
+        courseKey: l.courseKey || "",
+        intent: l.intent || "inquiry",
+        stage: l.stage || "new",
+        isTest: Boolean(l.isTest),
+        createdAt: l.createdAt,
+      })),
+      ...trialLeads.map((t: any) => ({
+        id: t._id.toString(),
+        type: "trial_booking",
+        source: t.source || "website",
+        parentName: t.parentName,
+        phone: t.parentPhone,
+        email: t.parentEmail || "",
+        studentAgeOrClass: t.studentAge,
+        courseKey: t.trackInterest,
+        stage: t.status,
+        createdAt: t.createdAt,
+      })),
+      ...abandonedLeads.map((a: any) => ({
+        id: a._id.toString(),
+        type: "checkout_lead",
+        source: "website_checkout",
+        parentName: a.studentName || "",
+        phone: a.phone,
+        email: a.email || "",
+        courseKey: a.courseTitle || a.planType || "",
+        stage: a.status,
+        createdAt: a.createdAt,
+      })),
+    ]
+      .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, limit);
+
+    await writeAgentAuditLog({
+      req,
+      action: "agent.leads.list",
+      statusCode: 200,
+      durationMs: Date.now() - startedAt,
+    });
+
+    return res.status(200).json({
+      success: true,
+      count: combined.length,
+      leads: combined,
+      data: combined,
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: "leads_fetch_failed",
+      message: err?.message || "Failed to load leads.",
+    });
+  }
+};
+
+export const createAgentLead = async (req: Request, res: Response) => {
+  const startedAt = Date.now();
+  const isTest = req.agentKey?.environment === "staging" || Boolean(req.body?.isTest || req.body?.is_test);
+  const idempotencyKey = getIdempotencyKeyFromRequest(req);
+
+  try {
+    if (idempotencyKey) {
+      const replay = await findIdempotentReplay("lead", idempotencyKey);
+      if (replay) {
+        return res.status(200).json({ ...replay.responseBody, duplicate: true });
+      }
+    }
+
+    const body = req.body || {};
+    const parentPhone = (
+      body.phone ||
+      body.mobile ||
+      body.whatsapp ||
+      body.parent_phone ||
+      body.parentPhone ||
+      body.channel_customer_id ||
+      ""
+    )
+      .toString()
+      .trim();
+
+    if (!parentPhone) {
+      return res.status(400).json({
+        success: false,
+        error: "validation_error",
+        message: "phone / parent_phone / mobile is required.",
+      });
+    }
+
+    const parentName = (body.parent_name || body.parentName || body.name || "").toString().trim();
+    const studentName = (body.student_name || body.studentName || body.student_full_name || "").toString().trim();
+    const studentAgeOrClass = (
+      body.student_age_or_class ||
+      body.studentAgeOrClass ||
+      body.child_age ||
+      body.student_age ||
+      body.student_class ||
+      ""
+    )
+      .toString()
+      .trim();
+    const email = (body.email || body.parent_email || "").toString().trim().toLowerCase();
+    const courseKey = (body.course_key || body.course || body.program || "").toString().trim();
+    const intent = (body.intent || "inquiry").toString().trim();
+    const stage = (body.stage || "new").toString().trim();
+    const notes = (body.notes || "").toString().trim();
+    const channelCustomerId = (body.channel_customer_id || body.channelCustomerId || parentPhone).toString().trim();
+
+    const doc = await AgentLead.create({
+      channelCustomerId,
+      source: isTest ? "whatsapp_agent_staging" : "whatsapp_agent",
+      parentName,
+      parentPhone,
+      email,
+      studentName,
+      studentAgeOrClass,
+      courseKey,
+      intent,
+      stage,
+      notes,
+      isTest,
+      agentKeyId: req.agentKey?._id ? new Types.ObjectId(req.agentKey._id) : null,
+      idempotencyKey,
+    });
+
+    const responseBody = {
+      success: true,
+      id: doc._id.toString(),
+      lead_id: doc._id.toString(),
+      status: stage,
+      is_test: isTest,
+      duplicate: false,
+    };
+
+    if (idempotencyKey) {
+      await saveIdempotentResponse("lead", idempotencyKey, doc._id.toString(), 201, responseBody);
+    }
+
+    await writeAgentAuditLog({
+      req,
+      action: "agent.lead.create",
+      statusCode: 201,
+      targetEmail: email,
+      idempotencyKey,
+      isTest,
+      durationMs: Date.now() - startedAt,
+      metadata: { leadId: doc._id.toString(), parentPhone, stage },
+    });
+
+    return res.status(201).json(responseBody);
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: "lead_creation_failed",
+      message: err?.message || "Failed to create lead.",
+    });
+  }
+};
+
+export const getAgentCapabilities = async (req: Request, res: Response) => {
+  return res.status(200).json({
+    success: true,
+    service: "Learn & Grow Scoped Agent API",
+    environment: req.agentKey?.environment || "live",
+    baseUrl: `${ENV.FRONTEND_URL.replace(/\/$/, "")}/api/agent`,
+    endpoints: [
+      "GET /api/agent/courses",
+      "GET /api/agent/batches",
+      "GET /api/agent/trial-slots",
+      "GET /api/agent/faqs",
+      "GET /api/agent/coupons",
+      "POST /api/agent/coupons/validate",
+      "GET /api/agent/leads",
+      "POST /api/agent/leads",
+      "POST /api/agent/trial-bookings",
+      "POST /api/agent/orders",
+      "GET /api/agent/orders/:id",
+      "POST /api/agent/accounts",
+      "POST /api/agent/enrolments",
+    ],
+  });
 };

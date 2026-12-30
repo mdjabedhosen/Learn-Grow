@@ -7,6 +7,7 @@ import {
   AgentApiKey,
 } from "../model/agentApiKey.model.js";
 import { AgentAuditLog } from "../model/agentAuditLog.model.js";
+import { AgentLead } from "../model/agentLead.model.js";
 import {
   AGENT_WEBHOOK_EVENTS,
   AgentWebhook,
@@ -406,5 +407,14 @@ export const deleteTrialSlotAdmin = async (req: Request, res: Response) => {
     return res.status(200).json({ success: true, message: "Trial slot deleted" });
   } catch (err: any) {
     return res.status(500).json({ success: false, message: err?.message || "Failed to delete slot" });
+  }
+};
+
+export const listAgentLeadsAdmin = async (_req: Request, res: Response) => {
+  try {
+    const leads = await AgentLead.find({}).sort({ createdAt: -1 }).limit(100).lean();
+    return res.status(200).json({ success: true, data: leads });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, message: err?.message || "Failed to list agent leads" });
   }
 };

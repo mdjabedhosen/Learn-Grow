@@ -101,6 +101,22 @@ interface TrialSlotItem {
   instructorName?: string;
 }
 
+interface AgentLeadItem {
+  _id: string;
+  channelCustomerId?: string;
+  source: string;
+  parentName?: string;
+  parentPhone: string;
+  email?: string;
+  studentName?: string;
+  studentAgeOrClass?: string;
+  courseKey?: string;
+  intent?: string;
+  stage?: string;
+  isTest?: boolean;
+  createdAt: string;
+}
+
 interface StagingOrderItem {
   _id: string;
   paymentStatus: "pending" | "approved" | "rejected";
@@ -127,6 +143,7 @@ export default function AdminAgentApiPage() {
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [trialSlots, setTrialSlots] = useState<TrialSlotItem[]>([]);
   const [stagingOrders, setStagingOrders] = useState<StagingOrderItem[]>([]);
+  const [agentLeads, setAgentLeads] = useState<AgentLeadItem[]>([]);
 
   // One-time secret display state
   const [revealedSecret, setRevealedSecret] = useState<{
@@ -171,18 +188,20 @@ export default function AdminAgentApiPage() {
     setLoading(true);
     try {
       const headers = getHeaders();
-      const [kRes, wRes, lRes, sRes, oRes] = await Promise.all([
+      const [kRes, wRes, lRes, sRes, oRes, leadsRes] = await Promise.all([
         axios.get(`${apiBase}/keys`, { headers }),
         axios.get(`${apiBase}/webhooks`, { headers }),
         axios.get(`${apiBase}/audit-logs?limit=50`, { headers }),
         axios.get(`${apiBase}/trial-slots`, { headers }),
         axios.get(`${apiBase}/staging-orders`, { headers }),
+        axios.get(`${apiBase}/leads`, { headers }),
       ]);
       setKeys(kRes.data?.data || []);
       setWebhooks(wRes.data?.data || []);
       setAuditLogs(lRes.data?.data || []);
       setTrialSlots(sRes.data?.data || []);
       setStagingOrders(oRes.data?.data || []);
+      setAgentLeads(leadsRes.data?.data || []);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "Failed to load Agent API console");
     } finally {
@@ -421,6 +440,39 @@ export default function AdminAgentApiPage() {
           </Button>
         </div>
       </div>
+
+      {/* Setup Attention Banner when trial slots or webhooks are empty */}
+      {!loading && (trialSlots.length === 0 || webhooks.length === 0) && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 text-xs sm:text-sm text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <p className="font-bold">Agent Setup Checklist:</p>
+            <ul className="list-disc pl-4 space-y-0.5 text-xs">
+              {trialSlots.length === 0 && (
+                <li>
+                  <strong>0 Trial Slots</strong> configured — add confirmed instructor slots in <em>Staging &amp; Trial Slots</em> so <code>GET /api/agent/trial-slots</code> returns real bookable times.
+                </li>
+              )}
+              {webhooks.length === 0 && (
+                <li>
+                  <strong>0 Webhooks</strong> registered — add your Vercel agent callback URL in <em>Signed Webhooks</em> so the agent is notified immediately when orders are manually verified or rejected.
+                </li>
+              )}
+            </ul>
+          </div>
+          <div className="flex gap-2 shrink-0">
+            {trialSlots.length === 0 && (
+              <Button size="sm" color="primary" variant="flat" onPress={() => setSelectedTab("staging")}>
+                Add Trial Slots
+              </Button>
+            )}
+            {webhooks.length === 0 && (
+              <Button size="sm" color="secondary" variant="flat" onPress={webhookModal.onOpen}>
+                Add Webhook
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* One-time secret banner */}
       {revealedSecret && (
@@ -794,6 +846,70 @@ export default function AdminAgentApiPage() {
           </div>
         </Tab>
 
+        {/* TAB 4b: AGENT LEADS */}
+        <Tab
+          key="leads"
+          title={
+            <div className="flex items-center gap-2 font-bold">
+              <Bot className="w-4 h-4" />
+              <span>Agent Leads ({agentLeads.length})</span>
+            </div>
+          }
+        >
+          <div className="pt-4">
+            <Card className="border border-slate-200 shadow-none">
+              <CardBody className="p-0 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
+                    <tr>
+                      <th className="p-3">Time</th>
+                      <th className="p-3">Parent / Phone</th>
+                      <th className="p-3">Student / Age</th>
+                      <th className="p-3">Course / Intent</th>
+                      <th className="p-3">Stage</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {agentLeads.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-6 text-center text-slate-500">
+                          No leads posted via POST /api/agent/leads yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      agentLeads.map((lead) => (
+                        <tr key={lead._id} className="hover:bg-slate-50/80">
+                          <td className="p-3 whitespace-nowrap text-slate-500">
+                            {new Date(lead.createdAt).toLocaleString()}
+                          </td>
+                          <td className="p-3">
+                            <div className="font-semibold text-slate-900">{lead.parentName || "WhatsApp Parent"}</div>
+                            <div className="font-mono text-[11px] text-slate-600">{lead.parentPhone}</div>
+                            {lead.email && <div className="text-[11px] text-slate-500">{lead.email}</div>}
+                          </td>
+                          <td className="p-3">
+                            <div>{lead.studentName || "—"}</div>
+                            <div className="text-[11px] text-slate-500">{lead.studentAgeOrClass || ""}</div>
+                          </td>
+                          <td className="p-3">
+                            <div>{lead.courseKey || "—"}</div>
+                            <div className="text-[11px] text-slate-500">{lead.intent || "inquiry"}</div>
+                          </td>
+                          <td className="p-3">
+                            <Chip size="sm" variant="flat" color={lead.isTest ? "warning" : "primary"}>
+                              {lead.stage || "new"} {lead.isTest ? "(test)" : ""}
+                            </Chip>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </CardBody>
+            </Card>
+          </div>
+        </Tab>
+
         {/* TAB 5: API DOCS */}
         <Tab
           key="docs"
@@ -812,26 +928,34 @@ export default function AdminAgentApiPage() {
                   <span>Base URL &amp; Authentication</span>
                 </div>
                 <pre className="bg-slate-900 text-slate-100 p-3.5 rounded-xl overflow-x-auto text-xs font-mono">
-{`Base URL: ${publicApiBase}/agent
+{`Canonical Base URL: https://learnandgrow.io/api/agent
+(Compatibility alias also active at https://learnandgrow.io/api/v1/agent)
+
 Headers:
   Authorization: Bearer lg_agt_live_...   (or lg_agt_test_... for Staging)
   Content-Type: application/json
   Idempotency-Key: <deterministic-sha256-or-uuid>   (on POST requests)
 
 Rate Limit: 120 requests / minute per API key
-Pricing Rules (Server-Side Verified):
-  - Python & AI: BDT 1,799 -> with NEWYEAR200: BDT 1,599
-  - Junior Robotics: BDT 2,099 -> with NEWYEAR200: BDT 1,899
-  - Robotics KIT Bundle: BDT 5,799 -> with NEWYEAR200: BDT 5,599 (Free Delivery)
+Pricing & Schedule Rules (Server-Side Verified):
+  - Python & AI: 48 Hours (2 classes/week, 2 hrs/class) | BDT 1,799 -> NEWYEAR200: BDT 1,599
+  - Junior Robotics: 64 Hours (2 classes/week, 2 hrs/class) | BDT 2,099 -> NEWYEAR200: BDT 1,899
+  - Robotics KIT Bundle: BDT 5,799 -> NEWYEAR200: BDT 5,599 (Free Delivery)
+  - Upcoming Batch Start: 10 Jan 2027 (max 15 students)
   - bKash Payment Number: 01917046911 (WhatsApp +8801706276447 is NOT a payment number)
   - Staging Test Coupon (staging keys only): AGENTTEST100`}
                 </pre>
 
                 <h4 className="font-bold text-slate-900">Endpoints Summary</h4>
                 <pre className="bg-slate-900 text-slate-100 p-3.5 rounded-xl overflow-x-auto text-xs font-mono">
-{`GET  /api/agent/courses                  Live courses, prices, NEWYEAR200 discount, batchStart, classSchedule (if confirmed), seatsLeft, teacher
+{`GET  /api/agent/courses                  Live courses, prices, NEWYEAR200 discount, 48h/64h duration, batchStart (10 Jan 2027), seatsLeft, teacher
 GET  /api/agent/batches                  Live active batches (seatsLeft, startDate, schedule)
-GET  /api/agent/trial-slots              Confirmed real trial slots only (empty [] if none scheduled)
+GET  /api/agent/trial-slots              Confirmed real trial slots only (?program= / ?course_id=, empty [] if none scheduled)
+GET  /api/agent/faqs                     Verified bilingual FAQs (?category= / ?q=)
+GET  /api/agent/coupons                  Active coupons + discount rules
+POST /api/agent/coupons/validate         Validate coupon against course/bundle server-side
+GET  /api/agent/leads                    Recent agent/trial/checkout leads
+POST /api/agent/leads                    Capture WhatsApp agent lead (idempotent)
 POST /api/agent/trial-bookings           Create trial lead (idempotent, status="pending_schedule")
 POST /api/agent/orders                   Create order in "payment_pending_manual_verification" (duplicate TrxID protected)
 GET  /api/agent/orders/:id               Lookup order verification & enrolment status

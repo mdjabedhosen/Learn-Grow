@@ -232,6 +232,7 @@ export const createApp = () => {
   mountApiRoute("/coupon", couponRoutes);
   mountApiRoute("/coupons", couponRoutes);
   mountApiRoute("/agent", agentRoutes);
+  mountApiRoute("/v1/agent", agentRoutes);
 
   // 404 handler - Ensure CORS headers on 404
   app.use((_req, res) => {

@@ -24,7 +24,7 @@ Scoped server-to-server REST API + signed HMAC webhooks enabling the Learn & Gro
 
 ## 2. Authentication, Scoping, Rate Limiting & Staging Mode
 
-- **Base URL:** `https://learnandgrow.io/api/agent`
+- **Canonical Base URL:** `https://learnandgrow.io/api/agent` *(compatibility alias `/api/v1/agent` is also active)*
 - **Headers:**
   ```http
   Authorization: Bearer <AGENT_API_KEY>
@@ -44,9 +44,10 @@ Scoped server-to-server REST API + signed HMAC webhooks enabling the Learn & Gro
 ## 3. Hard Payment & Verification Rules (Server-Side Enforced)
 
 - Client-submitted prices (`expected_amount_bdt`) are **ignored** for billing; the server computes authoritative prices from MongoDB:
-  - **Python & AI for Teens (`python`):** `৳1,799` offer → **`৳1,599`** with `NEWYEAR200`
-  - **Junior Robotics (`robotics`):** `৳2,099` offer → **`৳1,899`** with `NEWYEAR200`
+  - **Python & AI for Teens (`python`):** **48 Hours** (`2 classes/week × 2 hrs/class`), `৳1,799` offer → **`৳1,599`** with `NEWYEAR200`
+  - **Junior Robotics (`robotics`):** **64 Hours** (`2 classes/week × 2 hrs/class`), `৳2,099` offer → **`৳1,899`** with `NEWYEAR200`
   - **Robotics KIT Bundle (`bundle`):** `৳5,799` offer → **`৳5,599`** with `NEWYEAR200` (**Free Courier Delivery**)
+  - **Next Batch Start Date:** `10 Jan 2027` (`2027-01-10`)
   - `NEWYEAR200` expires cleanly after **1 Jan 2027 (23:59:59 BDT)**.
 - **Official bKash number:** `01917046911`. Passing `+8801706276447` (WhatsApp support line) as a bKash payment receiver returns `400 invalid_payment_receiver`.
 - **Manual verification unchanged:** `POST /api/agent/orders` ALWAYS creates the order with `payment_status: "pending"` (`status: "payment_pending_manual_verification"`). Course access is granted ONLY after Riyad/team approves the order in Admin.
@@ -121,7 +122,18 @@ Fetches live courses, prices, coupon validation (`?coupon=NEWYEAR200` optional),
 Returns active (`upcoming` / `ongoing`) batches (`?courseSlug=python` optional).
 
 ### 4.3 `GET /api/agent/trial-slots`
-Returns ONLY real confirmed trial slots configured in Admin (`?program=python|robotics` optional). Returns `slots: []` when none are scheduled.
+Returns ONLY real confirmed trial slots configured in Admin (`?program=python|robotics` or `?course_id=<id>`). Returns `slots: []` when none are scheduled.
+
+### 4.3b `GET /api/agent/faqs` (alias: `GET /api/agent/faq`)
+Returns verified bilingual (`questionEn`/`questionBn`, `answerEn`/`answerBn`) FAQs aligned with the website (`?category=` or `?q=` optional).
+
+### 4.3c `GET /api/agent/coupons` & `POST /api/agent/coupons/validate`
+- `GET /api/agent/coupons`: lists active discount coupons (`NEWYEAR200`, `BIJOY300`, plus `AGENTTEST100` on Staging keys).
+- `POST /api/agent/coupons/validate` (`{ "code": "NEWYEAR200", "course_key": "python" }`): validates coupon server-side and returns exact `discountAmount` and `finalAmount`.
+
+### 4.3d `GET /api/agent/leads` & `POST /api/agent/leads`
+- `GET /api/agent/leads`: fetches recent leads (`?phone=`, `?email=`, `?limit=`).
+- `POST /api/agent/leads`: idempotently captures or updates a WhatsApp lead (`parent_name`, `phone`, `email`, `student_name`, `student_age`, `course_key`, `intent`, `stage`).
 
 ### 4.4 `POST /api/agent/trial-bookings`
 Creates an idempotent trial booking lead (`status: "pending_schedule"` unless a verified `slot_id` is booked).

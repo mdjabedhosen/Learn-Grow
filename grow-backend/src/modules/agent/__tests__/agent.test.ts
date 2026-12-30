@@ -14,6 +14,7 @@ import {
   isConfirmedScheduleText,
   isWhatsAppNumberUsedAsPayment,
 } from "../service/agentPricing.service.js";
+import { VERIFIED_AGENT_FAQS } from "../service/agentFaq.data.js";
 
 describe("agent auth keys & idempotency", () => {
   it("generates prefixed live and staging Bearer keys with matching SHA-256 hash", () => {
@@ -69,5 +70,14 @@ describe("agent pricing, payment guard & schedule rules", () => {
     const deadline = new Date(NEWYEAR200_EXPIRY_ISO);
     assert.ok(deadline.getTime() > new Date("2027-01-01T17:00:00Z").getTime());
     assert.ok(deadline.getTime() < new Date("2027-01-01T18:01:00Z").getTime());
+  });
+
+  it("exposes verified FAQs matching 48h/64h duration and 2x2hr schedule", () => {
+    assert.ok(VERIFIED_AGENT_FAQS.length >= 8);
+    const durFaq = VERIFIED_AGENT_FAQS.find((f) => f.id === "course-duration-schedule");
+    assert.ok(durFaq);
+    assert.match(durFaq.answerEn, /48 hours/i);
+    assert.match(durFaq.answerEn, /64 hours/i);
+    assert.match(durFaq.answerEn, /2 classes per week, 2 hours per class/i);
   });
 });

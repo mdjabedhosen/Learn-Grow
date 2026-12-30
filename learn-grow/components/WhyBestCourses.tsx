@@ -41,7 +41,7 @@ const faqData = {
       },
       {
         q: "কোন বয়সীরা এই কোর্সগুলোতে ভর্তি হতে পারবে?",
-        a: "আমাদের ২টি লাইভ স্টেম কোর্স ১০–১৮ বছর বয়সীদের উপযোগী করে তৈরি: জুনিয়র রোবটিক্স (বয়স ১০–১৬ বছর, ৮ সপ্তাহ) এবং পাইথন প্রোগ্রামিং ও এআই (বয়স ১২–১৮ বছর, ১০ সপ্তাহ)।",
+        a: "আমাদের ২টি লাইভ স্টেম কোর্স ১০–১৮ বছর বয়সীদের উপযোগী করে তৈরি: জুনিয়র রোবটিক্স (বয়স ১০–১৬ বছর, মোট ৬৪ ঘণ্টা — সপ্তাহে ২টি ক্লাস, ২ ঘণ্টা করে) এবং পাইথন প্রোগ্রামিং ও এআই (বয়স ১২–১৮ বছর, মোট ৪৮ ঘণ্টা — সপ্তাহে ২টি ক্লাস, ২ ঘণ্টা করে)।",
       },
     ],
   },
@@ -81,7 +81,7 @@ const faqData = {
       },
       {
         q: "Which age groups are these courses designed for?",
-        a: "Our 2 live cohorts are tailored for ages 10–18: Junior Robotics with Arduino (ages 10–16, 8 weeks, ৳2,099) and Python & AI for Teens (ages 12–18, 10 weeks, ৳1,799).",
+        a: "Our 2 live cohorts are tailored for ages 10–18: Junior Robotics with Arduino (ages 10–16, 64 hours total — 2 classes/week, 2 hrs/class, ৳2,099) and Python & AI for Teens (ages 12–18, 48 hours total — 2 classes/week, 2 hrs/class, ৳1,799).",
       },
     ],
   },

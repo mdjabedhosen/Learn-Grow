@@ -119,7 +119,7 @@ export default async function CourseDetailsPage(props: { params: Promise<{ id: s
       "hasCourseInstance": {
         "@type": "CourseInstance",
         "courseMode": "online",
-        "courseWorkload": course.duration || "8-10 weeks"
+        "courseWorkload": initialCourse?.duration ? `${initialCourse.duration} Hours (2 classes/wk • 2 hrs/class)` : course.duration || "48 Hours"
       },
       "offers": {
         "@type": "Offer",

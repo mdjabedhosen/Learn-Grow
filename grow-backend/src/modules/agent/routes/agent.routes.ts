@@ -8,12 +8,18 @@ import {
 import {
   createAgentAccount,
   createAgentEnrolment,
+  createAgentLead,
   createAgentOrder,
   createAgentTrialBooking,
   getAgentBatches,
+  getAgentCapabilities,
+  getAgentCoupons,
   getAgentCourses,
+  getAgentFaqs,
+  getAgentLeads,
   getAgentOrderStatus,
   getAgentTrialSlots,
+  validateAgentCouponEndpoint,
 } from "../controller/agentApi.controller.js";
 import {
   createAgentKeyAdmin,
@@ -24,6 +30,7 @@ import {
   deleteTrialSlotAdmin,
   listAgentAuditLogsAdmin,
   listAgentKeysAdmin,
+  listAgentLeadsAdmin,
   listAgentWebhooksAdmin,
   listStagingOrdersAdmin,
   listTrialSlotsAdmin,
@@ -59,6 +66,7 @@ router.post("/admin/staging-orders/:id/decide", requireAuth, requireRoles("admin
 router.get("/admin/trial-slots", requireAuth, requireRoles("admin", "manager"), listTrialSlotsAdmin);
 router.post("/admin/trial-slots", requireAuth, requireRoles("admin", "manager"), createTrialSlotAdmin);
 router.delete("/admin/trial-slots/:id", requireAuth, requireRoles("admin", "manager"), deleteTrialSlotAdmin);
+router.get("/admin/leads", requireAuth, requireRoles("admin", "manager"), listAgentLeadsAdmin);
 
 // =========================================================================
 // Scoped Agent API Routes (/api/agent/*) — Bearer lg_agt_* key required
@@ -66,12 +74,24 @@ router.delete("/admin/trial-slots/:id", requireAuth, requireRoles("admin", "mana
 router.use(agentRateLimiter, requireAgentAuth);
 
 // Read endpoints (live website data)
+router.get("/", requireAgentScope("agent:read"), getAgentCapabilities);
+router.get("/health", requireAgentScope("agent:read"), getAgentCapabilities);
 router.get("/courses", requireAgentScope("agent:read"), getAgentCourses);
 router.get("/batches", requireAgentScope("agent:read"), getAgentBatches);
 router.get("/trial-slots", requireAgentScope("agent:read"), getAgentTrialSlots);
+router.get("/faqs", requireAgentScope("agent:read"), getAgentFaqs);
+router.get("/faq", requireAgentScope("agent:read"), getAgentFaqs);
+router.get("/coupons", requireAgentScope("agent:read"), getAgentCoupons);
+router.get("/coupon", requireAgentScope("agent:read"), getAgentCoupons);
+router.get("/coupons/validate", requireAgentScope("agent:read"), validateAgentCouponEndpoint);
+router.post("/coupons/validate", requireAgentScope("agent:read"), validateAgentCouponEndpoint);
+router.get("/coupons/:code", requireAgentScope("agent:read"), validateAgentCouponEndpoint);
+router.get("/leads", requireAgentScope("agent:read"), getAgentLeads);
+router.post("/leads", requireAgentScope("agent:trial-bookings:write"), createAgentLead);
+router.post("/lead", requireAgentScope("agent:trial-bookings:write"), createAgentLead);
 router.get("/orders/:id", requireAgentScope("agent:read"), getAgentOrderStatus);
 
-// Scoped write endpoints (only those specified in brief)
+// Scoped write endpoints
 router.post(
   "/trial-bookings",
   requireAgentScope("agent:trial-bookings:write"),
@@ -89,6 +109,11 @@ router.post(
 );
 router.post(
   "/enrolments",
+  requireAgentScope("agent:enrolments:write"),
+  createAgentEnrolment
+);
+router.post(
+  "/enrollments",
   requireAgentScope("agent:enrolments:write"),
   createAgentEnrolment
 );

@@ -133,7 +133,7 @@ export default function CourseList() {
           ? "লাইভ মেন্টরশিপে পাইথন কোডিং, এআই চ্যাটবট ও ইন্টারেক্টিভ গেম তৈরি শিখুন।"
           : "Master Python from scratch to building real AI chatbots, 2D games, and automation.",
         ageRange: language === "bn" ? "১২-১৮ বছর" : "Ages 12-18",
-        duration: "10 Weeks",
+        duration: language === "bn" ? "৪৮ ঘণ্টা (২×২ ঘণ্টা/সপ্তাহ)" : "48 Hours (2×2h/wk)",
         price,
         regularPrice,
         discountPercent,
@@ -151,7 +151,7 @@ export default function CourseList() {
           ? "আসল রোবট তৈরি, মাইক্রোকন্ট্রোলার কোডিং ও সেন্সর ইলেকট্রনিক্স হাতে-কলমে শিখুন।"
           : "Build real physical robots, program Arduino, and master sensor electronics with hardware kit.",
         ageRange: language === "bn" ? "১০-১৬ বছর" : "Ages 10-16",
-        duration: "8 Weeks",
+        duration: language === "bn" ? "৬৪ ঘণ্টা (২×২ ঘণ্টা/সপ্তাহ)" : "64 Hours (2×2h/wk)",
         price,
         regularPrice,
         discountPercent,
